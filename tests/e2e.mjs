@@ -1,0 +1,78 @@
+// End-to-end browser test (Playwright + Chromium). usage: node tests/e2e.mjs   (CHROME_PATH=/usr/bin/google-chrome to use an installed browser)
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { chromium } from 'playwright';
+
+const ROOT = path.resolve(new URL('..', import.meta.url).pathname), MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const server = http.createServer((req, res) => { // minimal static server, confined to the repo root
+  const u = decodeURIComponent(new URL(req.url, 'http://x').pathname), f = path.join(ROOT, u === '/' ? 'index.html' : u);
+  if (!f.startsWith(ROOT + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404).end(); return; }
+  res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const URL0 = `http://localhost:${server.address().port}/index.html`;
+
+let failed = 0;
+const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${extra ? '  ' + extra : ''}`); if (!ok) failed++; };
+
+function wav(seconds = 1, sr = 44100) { // 2048-sample-cycle sawtooth test file
+  const n = Math.floor(seconds * sr), b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(sr, 24); b.writeUInt32LE(sr * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(((i % 2048) / 2048 * 2 - 1) * 20000), 44 + i * 2);
+  return b;
+}
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
+try {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
+  const page = await context.newPage(), problems = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error' || /falling back/.test(m.text())) problems.push(`${m.type()}: ${m.text()}`); });
+  await page.goto(URL0); await page.click('#startBtn');
+  await page.waitForFunction('window.__saviorsynth && window.__saviorsynth.ready', null, { timeout: 60000 });
+  check('boots (wavetable worker path, no fallback)', problems.length === 0, problems.join(' | '));
+
+  await page.evaluate('window.__saviorsynth.noteOn(60,100)'); await page.waitForTimeout(1200);
+  const st = await page.evaluate('({v: window.__saviorsynth.status.voices, p: window.__saviorsynth.status.peakL})');
+  check('plays a note', st.v >= 1 && st.p > 0.01, JSON.stringify(st));
+
+  const k = page.locator('.knob[data-key="MASTER"]').first(), bb = await k.boundingBox();
+  await page.mouse.move(bb.x + 20, bb.y + 20); await page.mouse.down(); await page.mouse.move(bb.x + 20, bb.y - 40, { steps: 5 }); await page.mouse.up();
+  const m1 = await page.evaluate('window.__saviorsynth.vals[0]'); await page.waitForTimeout(500);
+  await page.click('button:text-is("Undo")'); const m2 = await page.evaluate('window.__saviorsynth.vals[0]');
+  check('knob drag + undo', m1 > 0.7 && Math.abs(m2 - 0.7) < 1e-3, `${m1} -> ${m2}`);
+
+  await page.click('#tabs button:text-is("Drums")'); await page.selectOption('select[aria-label="Drum pattern"]', '0'); await page.click('button:text-is("Run")'); await page.waitForTimeout(1200);
+  check('drum machine runs', (await page.evaluate('window.__saviorsynth.status.drumStep')) >= 0);
+
+  await page.click('#tabs button:text-is("Tools")');
+  fs.writeFileSync('/tmp/fuzz.scpreset', 'name=Fuzz\nconstructor=1\n__proto__=2\ntoString=3\nMASTER=0.5\n');
+  await page.setInputFiles('input[accept=".scpreset,.txt,text/plain"]', '/tmp/fuzz.scpreset'); await page.waitForTimeout(300);
+  check('hostile preset file is handled', (await page.innerText('#pname')) === 'Fuzz' && (await page.evaluate('window.__saviorsynth.vals[0]')) === 0.5);
+
+  await page.click('#recBtn'); await page.keyboard.down('KeyD'); await page.waitForTimeout(900); await page.keyboard.up('KeyD');
+  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.click('#recBtn')]);
+  check('WAV recording downloads', /^saviorsynth_web_v\d+_take_\d{8}_\d{6}\.wav$/.test(dl.suggestedFilename()), dl.suggestedFilename());
+
+  fs.writeFileSync('/tmp/saw.wav', wav());
+  await page.setInputFiles('input[accept="audio/*"]', '/tmp/saw.wav'); await page.waitForTimeout(800);
+  check('wavetable import selects the user slot', (await page.evaluate('window.__saviorsynth.vals[window.__saviorsynth.idx("A_WT")]')) === 16);
+
+  const swOk = await page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return !!r.active; });
+  check('service worker active', swOk);
+  await page.waitForTimeout(500);
+  await page.reload(); await page.waitForFunction('window.__saviorsynth && window.__saviorsynth.ready', null, { timeout: 5000 }).catch(() => {});
+  await page.click('#startBtn'); await page.waitForFunction('window.__saviorsynth && window.__saviorsynth.ready', null, { timeout: 60000 });
+  await page.waitForTimeout(800);
+  check('imported wavetable is restored after reload', await page.evaluate('window.__saviorsynth.userTableCount() === 1'));
+
+  await context.setOffline(true); await page.reload(); await page.click('#startBtn');
+  await page.waitForFunction('window.__saviorsynth && window.__saviorsynth.ready', null, { timeout: 60000 });
+  check('starts offline from the service worker cache', true);
+  await context.setOffline(false);
+  check('no page errors', problems.filter((p) => !/Failed to load resource/.test(p)).length === 0, problems.join(' | '));
+} finally { await browser.close(); server.close(); }
+if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
+console.log('e2e OK');

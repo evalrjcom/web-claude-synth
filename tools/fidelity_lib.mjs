@@ -1,0 +1,19 @@
+// Shared by make_golden.mjs and fidelity_check.mjs: renders a preset with the JS engine exactly like the Rust reference renderer
+// (notes [48,55], or [60] for chord/arp presets; held for the whole 1 s window) and returns the left channel.
+import { WaveBank } from '../saviorsynth_web_v3_wavetable.js';
+import { Engine } from '../saviorsynth_web_v3_engine.js';
+import { PRESETS } from '../saviorsynth_web_v3_presets.js';
+import { P } from '../saviorsynth_web_v3_params.js';
+export const SR = 48000, WINDOW = SR; // 1 second
+export const GOLDEN_IDS = [0, 1, 4, 7, 18, 36, 99, 135, 198, 234, 342, 345];
+export function makeBank() { return WaveBank.generate(); }
+export function renderLeft(bank, i) {
+  const p = PRESETS[i], e = new Engine(SR, bank);
+  e.loadPatch(Array.from(p.v)); e.snapNow();
+  const notes = p.v[P.CH_MODE] >= 0.5 || p.v[P.AR_ON] >= 0.5 ? [60] : [48, 55];
+  notes.forEach((n) => e.noteOn(n, 100));
+  const L = new Float32Array(WINDOW), R = new Float32Array(WINDOW);
+  for (let pos = 0; pos < WINDOW; pos += 256) e.fill(L, R, Math.min(256, WINDOW - pos), pos);
+  return L;
+}
+export const errDb = (a, ref) => { let se = 0, sr = 0; for (let k = 0; k < ref.length; k++) { const d = a[k] - ref[k]; se += d * d; sr += ref[k] * ref[k]; } return 10 * Math.log10((se + 1e-30) / (sr + 1e-30)); };

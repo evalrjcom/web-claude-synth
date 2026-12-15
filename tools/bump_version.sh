@@ -15,7 +15,7 @@ for f in saviorsynth_web_${OLD}*; do
   n=$(printf '%s' "$f" | sed "s/saviorsynth_web_${OLD}/saviorsynth_web_${NEW}/")
   git mv "$f" "$n" 2>/dev/null || mv "$f" "$n"
 done
-FILES=$(ls saviorsynth_web_${NEW}* index.html README.md tools/* .github/workflows/* 2>/dev/null | grep -v bump_version.sh)
+FILES=$(ls saviorsynth_web_${NEW}* index.html README.md tools/*.* tests/* .github/workflows/* 2>/dev/null | grep -v 'bump_version.sh\|\.i16$\|\.json$')
 # shellcheck disable=SC2086
 sed -i -e "s/saviorsynth_web_${OLD}/saviorsynth_web_${NEW}/g" \
        -e "s/saviorsynth-web-${OLD}/saviorsynth-web-${NEW}/g" \
@@ -23,5 +23,5 @@ sed -i -e "s/saviorsynth_web_${OLD}/saviorsynth_web_${NEW}/g" \
        -e "s/web ${OLD}/web ${NEW}/g" \
        -e "s/VERSION = '${OLD}'/VERSION = '${NEW}'/" \
        -e "s/<version-tag e.g. ${OLD}>/<version-tag e.g. ${NEW}>/" $FILES
-if [ -n "$NEWAPP" ]; then sed -i "s/APP_VERSION = '[^']*'/APP_VERSION = '${NEWAPP}'/" saviorsynth_web_${NEW}_params.js; fi
+if [ -n "$NEWAPP" ]; then sed -i "s/APP_VERSION = '[^']*'/APP_VERSION = '${NEWAPP}'/" saviorsynth_web_${NEW}_params.js saviorsynth_web_${NEW}_sw.js; fi
 echo "bumped $OLD -> $NEW"; grep -rn "${OLD}\b" $FILES | grep -v "^tools/gen_web" | head || true

@@ -1,12 +1,12 @@
-// saviorsynth_web_v2_app.js - UI + audio glue for saviorsynth web v2 (main thread).
+// saviorsynth_web_v3_app.js - UI + audio glue for saviorsynth web v3 (main thread).
 import {
   PARAMS, PARAM_COUNT, P, indexOf, APP_ID, VERSION, APP_VERSION, clampParam, toNorm, fromNorm, formatParam, defaultPatch,
   isGlobal, isSound, isSession, isPerf, carriesPerf, isDiscrete,
-} from './saviorsynth_web_v2_params.js';
-import { PRESETS } from './saviorsynth_web_v2_presets.js';
-import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v2_wavetable.js';
-import { chordName } from './saviorsynth_web_v2_perform.js';
-import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v2_drums.js';
+} from './saviorsynth_web_v3_params.js';
+import { PRESETS } from './saviorsynth_web_v3_presets.js';
+import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v3_wavetable.js';
+import { chordName } from './saviorsynth_web_v3_perform.js';
+import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v3_drums.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -22,6 +22,22 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const store = { // localStorage that never throws (private mode, blocked storage)
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } },
+};
+const STORE = 'saviorsynth_web'; // stable key prefix: presets/mappings must survive version bumps (legacy versioned keys are still read)
+const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v3'];
+const getCompat = (name) => { let v = store.get(`${STORE}_${name}`); for (let i = 0; v === null && i < LEGACY.length; i++) v = store.get(`${LEGACY[i]}_${name}`); return v; };
+// IndexedDB for imported wavetables (2.6 MB each); every call degrades to a no-op when storage is unavailable
+const idb = {
+  open() { return new Promise((res, rej) => { if (!window.indexedDB) return rej(new Error('no indexedDB')); const r = indexedDB.open(STORE + '_userdata', 1); r.onupgradeneeded = () => r.result.createObjectStore('tables'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async run(mode, fn) { const db = await this.open(); try { return await new Promise((res, rej) => { const tx = db.transaction('tables', mode), st = tx.objectStore('tables'); let out; const rq = fn(st); if (rq) rq.onsuccess = () => { out = rq.result; }; tx.oncomplete = () => res(out); tx.onerror = tx.onabort = () => rej(tx.error); }); } finally { db.close(); } },
+  put(slot, data) { return this.run('readwrite', (s) => s.put(data, slot)).catch(() => {}); },
+  async all() { // slot -> Float32Array
+    try {
+      const db = await this.open();
+      try { return await new Promise((res, rej) => { const st = db.transaction('tables', 'readonly').objectStore('tables'), k = st.getAllKeys(), v = st.getAll(); v.onsuccess = () => res(Object.fromEntries(k.result.map((key, i) => [key, v.result[i]]))); v.onerror = () => rej(v.error); }); } finally { db.close(); }
+    } catch { return {}; }
+  },
+  clear() { return this.run('readwrite', (s) => s.clear()).catch(() => {}); },
 };
 let toastTimer = 0;
 function toast(msg, err = false) {
@@ -312,12 +328,13 @@ function toolsPanel() {
   recBtn.id = 'recBtn';
   const midiBtn = el('button', { type: 'button', text: 'Enable MIDI', onclick: enableMidi }); midiBtn.id = 'midiBtn';
   const learn = el('button', { type: 'button', 'aria-pressed': 'false', text: 'MIDI learn', onclick: (e) => { midi.learn = !midi.learn; midi.target = -1; e.currentTarget.setAttribute('aria-pressed', midi.learn); document.querySelectorAll('.knob.learn').forEach((k) => k.classList.remove('learn')); toast(midi.learn ? 'Click a knob, then move a MIDI controller' : 'MIDI learn off'); } });
-  const clr = el('button', { type: 'button', text: 'Forget mappings', onclick: () => { midi.map = {}; store.set(APP_ID + '_midimap', '{}'); toast('MIDI mappings cleared'); } });
+  const forget = el('button', { type: 'button', text: 'Forget imported wavetables', onclick: async () => { await idb.clear(); userTables.fill(null); for (let k = 0; k < 16; k++) post({ type: 'usertable', slot: k, data: null }); drawVisualsSoon(); toast('Imported wavetables removed'); } });
+  const clr = el('button', { type: 'button', text: 'Forget mappings', onclick: () => { midi.map = {}; store.set(STORE + '_midimap', '{}'); toast('MIDI mappings cleared'); } });
   return panel('Tools',
     row(recBtn, midiBtn, learn, clr),
     row(el('button', { type: 'button', text: 'Load preset file...', onclick: () => fileP.click() }), el('button', { type: 'button', text: 'Save preset file', onclick: savePresetFile }), el('button', { type: 'button', text: 'Save to browser', onclick: saveUserPreset }), fileP),
-    row(el('label', { class: 'fld' }, 'Import wavetable into', slot), el('button', { type: 'button', text: 'Choose audio file...', onclick: () => fileW.click() }), fileW),
-    el('div', { class: 'val', style: 'color:var(--dim)', text: 'Wavetable import: a long sample is sliced into up to 32 frames of 2048 samples; a short one becomes a single cycle. Imported tables last until the page is closed.' }));
+    row(el('label', { class: 'fld' }, 'Import wavetable into', slot), el('button', { type: 'button', text: 'Choose audio file...', onclick: () => fileW.click() }), forget, fileW),
+    el('div', { class: 'val', style: 'color:var(--dim)', text: 'Wavetable import: a long sample is sliced into up to 32 frames of 2048 samples; a short one becomes a single cycle. Imported tables are kept in this browser (IndexedDB) until you remove them.' }));
 }
 
 // ------------------------------------------------------------------ presets
@@ -429,10 +446,10 @@ function saveUserPreset() {
   userPresets.push({ n: sanitizeName(name), c: 'User', v: Array.from(vals) });
   persistUser(); rebuildBrowser(); toast('Saved to this browser (category User)');
 }
-function persistUser() { if (!store.set(APP_ID + '_user', JSON.stringify(userPresets.map((p) => ({ n: p.n, c: p.c, v: p.v }))))) toast('Could not store presets in this browser', true); }
+function persistUser() { if (!store.set(STORE + '_user', JSON.stringify(userPresets.map((p) => ({ n: p.n, c: p.c, v: p.v }))))) toast('Could not store presets in this browser', true); }
 function loadUserPresets() {
   try {
-    const a = JSON.parse(store.get(APP_ID + '_user') || '[]');
+    const a = JSON.parse(getCompat('user') || '[]');
     if (Array.isArray(a)) userPresets = a.filter((p) => p && typeof p.n === 'string' && Array.isArray(p.v) && p.v.length === PARAM_COUNT).slice(0, 500).map((p) => ({ n: sanitizeName(p.n), c: 'User', v: p.v.map((x, i) => clampParam(i, +x)) }));
   } catch { userPresets = []; }
 }
@@ -575,7 +592,7 @@ async function enableMidi() {
   try {
     midi.access = await navigator.requestMIDIAccess({ sysex: false });
     try { // v2: only keep well-formed CC -> known-key entries from storage
-      const raw = JSON.parse(store.get(APP_ID + '_midimap') || '{}'); midi.map = {};
+      const raw = JSON.parse(getCompat('midimap') || '{}'); midi.map = {};
       if (raw && typeof raw === 'object') for (const [cc, k] of Object.entries(raw)) if (/^\d{1,3}$/.test(cc) && +cc < 128 && typeof k === 'string' && indexOf(k) >= 0) midi.map[cc] = k;
     } catch { midi.map = {}; }
     const hook = () => { let n = 0; midi.access.inputs.forEach((inp) => { inp.onmidimessage = onMidi; n++; }); if (b) b.textContent = `MIDI: ${n} input${n === 1 ? '' : 's'}`; };
@@ -591,7 +608,7 @@ function onMidi(m) {
     if (a === 1) { post({ type: 'mod', v: b / 127 }); }
     else if (a === 64) post({ type: 'sustain', on: b >= 64 });
     else if (a === 123 || a === 120) post({ type: 'alloff' });
-    else if (midi.learn && midi.target >= 0) { midi.map[a] = PARAMS[midi.target].k; store.set(APP_ID + '_midimap', JSON.stringify(midi.map)); toast(`CC ${a} → ${PARAMS[midi.target].n}`); midi.target = -1; document.querySelectorAll('.knob.learn').forEach((k) => k.classList.remove('learn')); }
+    else if (midi.learn && midi.target >= 0) { midi.map[a] = PARAMS[midi.target].k; store.set(STORE + '_midimap', JSON.stringify(midi.map)); toast(`CC ${a} → ${PARAMS[midi.target].n}`); midi.target = -1; document.querySelectorAll('.knob.learn').forEach((k) => k.classList.remove('learn')); }
     else { const k = midi.map[a], pi = typeof k === 'string' ? indexOf(k) : -1; if (pi >= 0) set(pi, fromNorm(pi, b / 127), { noHist: true }); } // v2: validated lookup
   } else if (st === 0xc0) loadPreset(a);
 }
@@ -634,7 +651,7 @@ async function importWavetable(f, slot) {
       for (let k = 0; k < nf; k++) frames.push(mono.slice(Math.floor(k * (len - TABLE_SIZE) / Math.max(1, nf - 1)), Math.floor(k * (len - TABLE_SIZE) / Math.max(1, nf - 1)) + TABLE_SIZE));
     }
     const data = userTableFromFrames(frames); if (!data) throw new Error('no usable audio');
-    userTables[slot] = data; post({ type: 'usertable', slot, data: data.slice() });
+    userTables[slot] = data; post({ type: 'usertable', slot, data: data.slice() }); idb.put(slot, data);
     set(P.A_WT, 16 + slot); drawVisualsSoon(); toast(`Wavetable loaded into User ${slot + 1} (selected for oscillator A)`);
   } catch (e) { toast(`Could not import: ${e.message}`, true); }
 }
@@ -664,20 +681,30 @@ async function start() {
     setMsg('Starting audio...');
     ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     await ctx.resume();
-    await ctx.audioWorklet.addModule(`./saviorsynth_web_v2_worklet.js?v=${APP_VERSION}`);
-    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v2', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    await ctx.audioWorklet.addModule(`./saviorsynth_web_v3_worklet.js?v=${APP_VERSION}`);
+    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v3', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     const readyP = new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('engine start timed out')), 30000); node.port.onmessage = (e) => { const m = e.data; if (m.type === 'ready') { clearTimeout(t); res(); } else if (m.type === 'error') { clearTimeout(t); rej(new Error(m.message)); } }; });
     setMsg('Building wavetables...');
-    node.port.postMessage({ type: 'init' });
+    // The bank is built once in a worker (UI and audio threads stay free); if workers are unavailable the worklet and the page build their own.
+    let tables = null;
+    try {
+      tables = await new Promise((res, rej) => {
+        const w = new Worker(`./saviorsynth_web_v3_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
+        w.onmessage = (e) => { clearTimeout(t); w.terminate(); if (e.data.type === 'bank') { previewBank = { mips: 1, tables: e.data.preview }; res(e.data.tables); } else rej(new Error(e.data.message)); };
+        w.onerror = (e) => { clearTimeout(t); rej(new Error(e.message || 'wavetable worker failed')); };
+        w.postMessage({ type: 'gen' });
+      });
+    } catch (err) { console.warn('wavetable worker unavailable, falling back:', err); }
+    node.port.postMessage({ type: 'init', tables }, tables ? tables.map((x) => x.buffer) : []);
     node.connect(ctx.destination);
-    // preview bank for the oscillator displays (1 mip level) is built while the worklet builds its own
-    await new Promise((r) => setTimeout(r, 30));
-    previewBank = WaveBank.generate(1);
+    if (!previewBank) previewBank = WaveBank.generate(1);
     await readyP;
     node.port.onmessage = onNodeMsg;
     node.onprocessorerror = () => toast('Audio engine stopped (processor error). Reload the page.', true);
     loadUserPresets();
     buildApp();
+    idb.all().then((o) => { let n = 0; for (const [k, d] of Object.entries(o || {})) { const slot = +k; if (slot >= 0 && slot < 16 && d instanceof Float32Array && d.length === 32 * 10 * 2048) { userTables[slot] = d; post({ type: 'usertable', slot, data: d.slice() }); n++; } } if (n) { drawVisualsSoon(); toast(`Restored ${n} imported wavetable${n === 1 ? '' : 's'}`); } });
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v3_sw.js`).catch((e) => console.warn('service worker not registered', e));
     ready = true;
     $('#start').hidden = true; $('#app').hidden = false;
     document.querySelectorAll('[data-ver]').forEach((e) => { e.textContent = `web ${VERSION}`; });
@@ -685,7 +712,7 @@ async function start() {
     loadVals(PRESETS[initIdx >= 0 ? initIdx : 0].v, { snap: true }); curPreset = initIdx; markPreset(); commitHistory();
     drawVisualsSoon();
     const loop = () => { uiTick(); requestAnimationFrame(loop); }; requestAnimationFrame(loop);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && ctx.state !== 'running') ctx.resume().catch(() => {}); });
+    document.addEventListener('visibilitychange', () => { post({ type: 'ui', visible: !document.hidden }); if (!document.hidden && ctx.state !== 'running') ctx.resume().catch(() => {}); });
   } catch (e) {
     console.error(e); setMsg(`Could not start: ${e.message || e}`, true); btn.disabled = false;
   }
@@ -700,4 +727,4 @@ function onNodeMsg(e) {
   }
 }
 $('#startBtn').addEventListener('click', start);
-window.__saviorsynth = { vals, set, loadPreset, get status() { return status; }, noteOn, noteOff, get ready() { return ready; } }; // handle for automated tests
+window.__saviorsynth = { vals, set, loadPreset, idx: indexOf, userTableCount: () => userTables.filter(Boolean).length, get status() { return status; }, noteOn, noteOff, get ready() { return ready; } }; // handle for automated tests

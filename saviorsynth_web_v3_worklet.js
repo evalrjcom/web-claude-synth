@@ -1,8 +1,9 @@
-// saviorsynth_web_v2_worklet.js - AudioWorklet host for the saviorsynth engine (saviorsynth_web_v2).
+// saviorsynth_web_v3_worklet.js - AudioWorklet host for the saviorsynth engine (saviorsynth_web_v3).
 // The main thread talks to it only through plain messages; nothing here touches the DOM.
-import { WaveBank } from './saviorsynth_web_v2_wavetable.js';
-import { Engine, EV } from './saviorsynth_web_v2_engine.js';
+import { WaveBank, N_TABLES } from './saviorsynth_web_v3_wavetable.js';
+import { Engine, EV } from './saviorsynth_web_v3_engine.js';
 
+const BANK_TABLE_LEN = 32 * 10 * 2048;
 const USER_TABLE_LEN = 32 * 10 * 2048; // frames x mips x table size; anything else would read out of range (v2 check)
 
 const STATUS_EVERY = 2048;   // samples between status posts (~23 Hz at 48 kHz)
@@ -11,21 +12,24 @@ const REC_CHUNK = 8192;      // frames per recording chunk
 class SaviorSynthProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.engine = null; this.sinceStatus = 0; this.pending = [];
+    this.engine = null; this.sinceStatus = 0; this.pending = []; this.visible = true;
     this.rec = null; this.recL = null; this.recR = null; this.recFill = 0;
     this.port.onmessage = (e) => this.onMsg(e.data);
   }
 
   onMsg(m) {
     if (!m || typeof m.type !== 'string') return;
-    if (m.type === 'init') return this.init();
+    if (m.type === 'init') return this.init(m.tables);
     if (!this.engine) { if (this.pending.length < 2048) this.pending.push(m); return; }
     this.apply(m);
   }
 
-  init() {
+  /** `tables` = bank built by the page's worker (transferred, zero-copy); without it (worker unavailable) the bank is generated here (~0.5 s). */
+  init(tables) {
     try {
-      const bank = WaveBank.generate(); // full mip chain (~0.5 s, once)
+      let bank;
+      if (Array.isArray(tables) && tables.length === N_TABLES && tables.every((t) => t instanceof Float32Array && t.length === BANK_TABLE_LEN)) { bank = new WaveBank(); bank.tables = tables; }
+      else bank = WaveBank.generate();
       this.engine = new Engine(sampleRate, bank);
       for (const m of this.pending) this.apply(m);
       this.pending.length = 0;
@@ -52,6 +56,7 @@ class SaviorSynthProcessor extends AudioWorkletProcessor {
       case 'drum': en.push({ k: EV.Drum, t: m.t | 0, v: m.v | 0 }); break;
       case 'usertable': en.setUserTable(m.slot | 0, m.data instanceof Float32Array && m.data.length === USER_TABLE_LEN ? m.data : null); break;
       case 'rec': this.setRec(!!m.on); break;
+      case 'ui': this.visible = !!m.visible; break; // hidden tab: no status traffic
     }
   }
 
@@ -93,6 +98,7 @@ class SaviorSynthProcessor extends AudioWorkletProcessor {
     this.sinceStatus += n;
     if (this.sinceStatus >= STATUS_EVERY) {
       this.sinceStatus = 0;
+      if (!this.visible) return true;
       const st = this.engine.status(), sc = this.engine.scope, len = sc.length, pos = this.engine.scopePos;
       const scope = new Float32Array(len); // unroll ring: oldest first
       scope.set(sc.subarray(pos), 0); scope.set(sc.subarray(0, pos), len - pos);
@@ -102,4 +108,4 @@ class SaviorSynthProcessor extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('saviorsynth-web-v2', SaviorSynthProcessor);
+registerProcessor('saviorsynth-web-v3', SaviorSynthProcessor);
