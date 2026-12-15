@@ -1,4 +1,4 @@
-# saviorsynth web v1 - guide
+# saviorsynth web v2 - guide
 
 A browser port of the saviorsynth wavetable synthesizer (desktop v25: 231 parameters, 372 factory presets).
 Everything runs client-side in an AudioWorklet; there is no server, no tracking and nothing is uploaded.
@@ -14,7 +14,7 @@ Everything runs client-side in an AudioWorklet; there is no server, no tracking 
 * **Tools**: record WAV (16-bit, up to 5 minutes), Web MIDI input (notes, pitch bend, mod wheel, sustain, program change, MIDI-learn for any knob; mappings are remembered in this browser), save/load `.scpreset` text files, save presets in this browser, import audio as a wavetable into one of the 16 user slots (lost when the page closes).
 * The tempo is frozen while a loop exists, exactly like the desktop looper.
 
-## Not ported in web v1
+## Not ported in web v2
 The layered-preset feature (no factory preset uses it) and the desktop harmonic editor / lab windows.
 
 ## Accuracy
@@ -28,3 +28,7 @@ Wavetable data is bit-identical to the Rust implementation. The synth engine is 
 
 ## Hosting on GitHub Pages
 Settings -> Pages -> Source: *GitHub Actions* (the included workflow deploys the repo root), or *Deploy from a branch* -> `main` / root. GitHub Pages cannot send COOP/COEP headers, which is why the engine does not use SharedArrayBuffer.
+
+## Changelog
+* **v2 (1.1.0)** - audit fixes: preset files with keys such as `constructor` no longer crash the loader (own-property lookups); stored MIDI mappings are validated; octave shift no longer leaves notes stuck; user-wavetable messages are length-checked in the worklet and imports capped at 2 minutes; the Sustain button works from the keyboard; recording state resets if the engine errors.
+* **v1 (1.0.0)** - first release.

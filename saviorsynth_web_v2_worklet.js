@@ -1,7 +1,9 @@
-// saviorsynth_web_v1_worklet.js - AudioWorklet host for the saviorsynth engine (saviorsynth_web_v1).
+// saviorsynth_web_v2_worklet.js - AudioWorklet host for the saviorsynth engine (saviorsynth_web_v2).
 // The main thread talks to it only through plain messages; nothing here touches the DOM.
-import { WaveBank } from './saviorsynth_web_v1_wavetable.js';
-import { Engine, EV } from './saviorsynth_web_v1_engine.js';
+import { WaveBank } from './saviorsynth_web_v2_wavetable.js';
+import { Engine, EV } from './saviorsynth_web_v2_engine.js';
+
+const USER_TABLE_LEN = 32 * 10 * 2048; // frames x mips x table size; anything else would read out of range (v2 check)
 
 const STATUS_EVERY = 2048;   // samples between status posts (~23 Hz at 48 kHz)
 const REC_CHUNK = 8192;      // frames per recording chunk
@@ -48,7 +50,7 @@ class SaviorSynthProcessor extends AudioWorkletProcessor {
       case 'mod': en.setMod(+m.v); break;
       case 'loop': en.push({ k: EV.Loop, c: m.c | 0 }); break;
       case 'drum': en.push({ k: EV.Drum, t: m.t | 0, v: m.v | 0 }); break;
-      case 'usertable': en.setUserTable(m.slot | 0, m.data instanceof Float32Array ? m.data : null); break;
+      case 'usertable': en.setUserTable(m.slot | 0, m.data instanceof Float32Array && m.data.length === USER_TABLE_LEN ? m.data : null); break;
       case 'rec': this.setRec(!!m.on); break;
     }
   }
@@ -100,4 +102,4 @@ class SaviorSynthProcessor extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('saviorsynth-web-v1', SaviorSynthProcessor);
+registerProcessor('saviorsynth-web-v2', SaviorSynthProcessor);

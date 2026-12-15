@@ -1,10 +1,10 @@
 // Compares the JS engine against renders of the original Rust engine (raw little-endian f32 stereo, interleaved).
 // usage: node tools/compare_ref.mjs <dir-with-N.f32> <seconds>
 import fs from 'node:fs';
-import { WaveBank } from '../saviorsynth_web_v1_wavetable.js';
-import { Engine } from '../saviorsynth_web_v1_engine.js';
-import { PRESETS } from '../saviorsynth_web_v1_presets.js';
-import { P } from '../saviorsynth_web_v1_params.js';
+import { WaveBank } from '../saviorsynth_web_v2_wavetable.js';
+import { Engine } from '../saviorsynth_web_v2_engine.js';
+import { PRESETS } from '../saviorsynth_web_v2_presets.js';
+import { P } from '../saviorsynth_web_v2_params.js';
 const dir = process.argv[2], secs = parseFloat(process.argv[3] || '2'), SR = 48000;
 const bank = WaveBank.generate();
 const files = fs.readdirSync(dir).filter((f) => f.endsWith('.f32')).map((f) => parseInt(f)).sort((a, b) => a - b);

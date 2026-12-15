@@ -1,12 +1,12 @@
-// saviorsynth_web_v1_app.js - UI + audio glue for saviorsynth web v1 (main thread).
+// saviorsynth_web_v2_app.js - UI + audio glue for saviorsynth web v2 (main thread).
 import {
   PARAMS, PARAM_COUNT, P, indexOf, APP_ID, VERSION, APP_VERSION, clampParam, toNorm, fromNorm, formatParam, defaultPatch,
   isGlobal, isSound, isSession, isPerf, carriesPerf, isDiscrete,
-} from './saviorsynth_web_v1_params.js';
-import { PRESETS } from './saviorsynth_web_v1_presets.js';
-import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v1_wavetable.js';
-import { chordName } from './saviorsynth_web_v1_perform.js';
-import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v1_drums.js';
+} from './saviorsynth_web_v2_params.js';
+import { PRESETS } from './saviorsynth_web_v2_presets.js';
+import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v2_wavetable.js';
+import { chordName } from './saviorsynth_web_v2_perform.js';
+import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v2_drums.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -191,7 +191,7 @@ function drawWave(c, pre) {
   for (let f = 0; f < 8; f++) {
     const fp = f / 7; previewTable(td[0], td[1], fp, wbuf);
     g.strokeStyle = 'rgba(139,147,167,.28)'; g.beginPath();
-    for (let x = 0; x < wbuf.length; x++) { const X = x / (wbuf.length - 1) * w, Y = h * (0.5 - wbuf[x] * 0.4) - (7 - f) * 0; x ? g.lineTo(X, Y) : g.moveTo(X, Y); }
+    for (let x = 0; x < wbuf.length; x++) { const X = x / (wbuf.length - 1) * w, Y = h * (0.5 - wbuf[x] * 0.4); x ? g.lineTo(X, Y) : g.moveTo(X, Y); }
     if (f === 0) g.stroke(); // one ghost is enough; the live frame carries the information
   }
   previewTable(td[0], td[1], pos, wbuf);
@@ -410,7 +410,7 @@ function parsePresetText(text, fallback) { // defensive: size/line limits, unkno
     const eq = line.indexOf('='); if (eq < 0 || inLayer) continue;
     const k = line.slice(0, eq).trim(), val = line.slice(eq + 1).trim();
     if (k === 'name') name = sanitizeName(val); else if (k === 'category') cat = sanitizeName(val);
-    else { const i = P[k]; const x = Number(val); if (i !== undefined && val !== '' && Number.isFinite(x)) { v[i] = clampParam(i, x); seen++; } }
+    else { const i = indexOf(k); const x = Number(val); if (i >= 0 && val !== ''  /* v2: indexOf() is own-property safe; P[k] crashed on keys like 'constructor' */ && Number.isFinite(x)) { v[i] = clampParam(i, x); seen++; } }
   }
   if (!seen) throw new Error('no recognised parameters found');
   return { n: name, c: cat, v: Array.from(v) };
@@ -505,7 +505,8 @@ let uiTick = () => {};
 // ------------------------------------------------------------------ keyboard
 const down = new Map(); // source key -> note
 const noteCount = new Map();
-let baseNote = 48, wheelBend = 0, keyEls = new Map();
+let baseNote = 48, keyEls = new Map();
+const ptr = new Map(); // pointerId -> held note (module level so an octave shift can release them)
 function noteOn(n, v = 100) { if (n < 0 || n > 127) return; noteCount.set(n, (noteCount.get(n) || 0) + 1); post({ type: 'on', n, v }); keyEls.get(n)?.classList.add('on'); }
 function noteOff(n) {
   const c = (noteCount.get(n) || 0) - 1;
@@ -542,17 +543,20 @@ function buildKeyboard() {
     keyEls.set(n, e); keys.append(e);
   }
   for (const [n] of noteCount) keyEls.get(n)?.classList.add('on');
-  const ptr = new Map();
   const noteAt = (x, y) => { const t = document.elementFromPoint(x, y); const e = t && t.closest && t.closest('[data-n]'); if (!e || !keys.contains(e)) return null; const r = e.getBoundingClientRect(); return { n: +e.dataset.n, v: clamp(Math.round(45 + (y - r.top) / r.height * 82), 1, 127) }; };
   keys.addEventListener('pointerdown', (e) => { keys.setPointerCapture(e.pointerId); const h = noteAt(e.clientX, e.clientY); if (h) { ptr.set(e.pointerId, h.n); noteOn(h.n, h.v); } e.preventDefault(); });
   keys.addEventListener('pointermove', (e) => { if (!ptr.has(e.pointerId)) return; const h = noteAt(e.clientX, e.clientY), cur = ptr.get(e.pointerId); if (h && h.n !== cur) { noteOff(cur); ptr.set(e.pointerId, h.n); noteOn(h.n, h.v); } });
   const up = (e) => { if (ptr.has(e.pointerId)) { noteOff(ptr.get(e.pointerId)); ptr.delete(e.pointerId); } };
   keys.addEventListener('pointerup', up); keys.addEventListener('pointercancel', up); keys.addEventListener('lostpointercapture', up);
   const oct = el('div', { class: 'kbctl' }, el('button', { type: 'button', text: 'Oct -', onclick: () => shiftOct(-1) }), el('button', { type: 'button', text: 'Oct +', onclick: () => shiftOct(1) }),
-    el('button', { type: 'button', 'aria-pressed': 'false', text: 'Sustain', onpointerdown: (e) => { const b = e.currentTarget; const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); post({ type: 'sustain', on }); } }));
+    el('button', { type: 'button', 'aria-pressed': 'false', text: 'Sustain', onclick: (e) => { const b = e.currentTarget; const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); post({ type: 'sustain', on }); } }));
   kb.append(pitch, modw, keys, oct);
 }
-function shiftOct(d) { const n = clamp(baseNote + d * 12, 12, 84); if (n === baseNote) return; baseNote = n; buildKeyboard(); }
+function shiftOct(d) {
+  const n = clamp(baseNote + d * 12, 12, 84); if (n === baseNote) return;
+  for (const [id, note] of ptr) { noteOff(note); ptr.delete(id); } // v2: no stuck notes when the key elements are rebuilt
+  baseNote = n; buildKeyboard();
+}
 const KMAP = { KeyA: 0, KeyW: 1, KeyS: 2, KeyE: 3, KeyD: 4, KeyF: 5, KeyT: 6, KeyG: 7, KeyY: 8, KeyH: 9, KeyU: 10, KeyJ: 11, KeyK: 12, KeyO: 13, KeyL: 14, KeyP: 15, Semicolon: 16 };
 window.addEventListener('keydown', (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || !ready) return;
@@ -570,7 +574,10 @@ async function enableMidi() {
   if (!navigator.requestMIDIAccess) { toast('Web MIDI is not supported in this browser', true); return; }
   try {
     midi.access = await navigator.requestMIDIAccess({ sysex: false });
-    try { midi.map = JSON.parse(store.get(APP_ID + '_midimap') || '{}') || {}; } catch { midi.map = {}; }
+    try { // v2: only keep well-formed CC -> known-key entries from storage
+      const raw = JSON.parse(store.get(APP_ID + '_midimap') || '{}'); midi.map = {};
+      if (raw && typeof raw === 'object') for (const [cc, k] of Object.entries(raw)) if (/^\d{1,3}$/.test(cc) && +cc < 128 && typeof k === 'string' && indexOf(k) >= 0) midi.map[cc] = k;
+    } catch { midi.map = {}; }
     const hook = () => { let n = 0; midi.access.inputs.forEach((inp) => { inp.onmidimessage = onMidi; n++; }); if (b) b.textContent = `MIDI: ${n} input${n === 1 ? '' : 's'}`; };
     midi.access.onstatechange = hook; hook();
   } catch (e) { toast('MIDI access was not granted', true); }
@@ -585,7 +592,7 @@ function onMidi(m) {
     else if (a === 64) post({ type: 'sustain', on: b >= 64 });
     else if (a === 123 || a === 120) post({ type: 'alloff' });
     else if (midi.learn && midi.target >= 0) { midi.map[a] = PARAMS[midi.target].k; store.set(APP_ID + '_midimap', JSON.stringify(midi.map)); toast(`CC ${a} → ${PARAMS[midi.target].n}`); midi.target = -1; document.querySelectorAll('.knob.learn').forEach((k) => k.classList.remove('learn')); }
-    else { const k = midi.map[a]; if (k !== undefined && P[k] !== undefined) set(P[k], fromNorm(P[k], b / 127), { noHist: true }); }
+    else { const k = midi.map[a], pi = typeof k === 'string' ? indexOf(k) : -1; if (pi >= 0) set(pi, fromNorm(pi, b / 127), { noHist: true }); } // v2: validated lookup
   } else if (st === 0xc0) loadPreset(a);
 }
 
@@ -616,9 +623,9 @@ async function importWavetable(f, slot) {
   try {
     if (f.size > 40e6) throw new Error('file too large (40 MB max)');
     const ab = await ctx.decodeAudioData(await f.arrayBuffer());
-    const ch = ab.getChannelData(0), len = ab.length, mono = new Float32Array(len);
+    if (ab.duration > 120) throw new Error('audio longer than 2 minutes'); // v2: bound memory before allocating the mono mix
+    const len = ab.length, mono = new Float32Array(len);
     for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < len; i++) mono[i] += d[i] / ab.numberOfChannels; }
-    void ch;
     const frames = [];
     if (len < 2 * TABLE_SIZE) { // a short sample is one cycle: resample to 2048 points
       const fr = new Float32Array(TABLE_SIZE); for (let i = 0; i < TABLE_SIZE; i++) { const x = i * len / TABLE_SIZE, a = Math.floor(x), t = x - a; fr[i] = mono[a] * (1 - t) + mono[Math.min(a + 1, len - 1)] * t; } frames.push(fr);
@@ -657,8 +664,8 @@ async function start() {
     setMsg('Starting audio...');
     ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     await ctx.resume();
-    await ctx.audioWorklet.addModule(`./saviorsynth_web_v1_worklet.js?v=${APP_VERSION}`);
-    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v1', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    await ctx.audioWorklet.addModule(`./saviorsynth_web_v2_worklet.js?v=${APP_VERSION}`);
+    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v2', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     const readyP = new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('engine start timed out')), 30000); node.port.onmessage = (e) => { const m = e.data; if (m.type === 'ready') { clearTimeout(t); res(); } else if (m.type === 'error') { clearTimeout(t); rej(new Error(m.message)); } }; });
     setMsg('Building wavetables...');
     node.port.postMessage({ type: 'init' });
@@ -689,7 +696,7 @@ function onNodeMsg(e) {
     case 'status': status = m; break;
     case 'recChunk': if (rec.active) { rec.l.push(m.l); rec.r.push(m.r); rec.frames += m.l.length; if (rec.frames > MAX_REC_SECS * ctx.sampleRate && rec.on) { toggleRec(); toast('Recording stopped at the 5 minute limit'); } } break;
     case 'recDone': rec.active = false; finishRec(); break;
-    case 'error': toast(`Audio engine error: ${m.message.split('\n')[0]}`, true); break;
+    case 'error': toast(`Audio engine error: ${m.message.split('\n')[0]}`, true); if (rec.on) toggleRec(); break;
   }
 }
 $('#startBtn').addEventListener('click', start);
