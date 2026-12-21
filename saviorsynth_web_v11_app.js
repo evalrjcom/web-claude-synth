@@ -1,15 +1,15 @@
-// saviorsynth_web_v10_app.js - UI + audio glue for saviorsynth web v10 (main thread).
+// saviorsynth_web_v11_app.js - UI + audio glue for saviorsynth web v11 (main thread).
 import {
   PARAMS, PARAM_COUNT, P, indexOf, APP_ID, VERSION, APP_VERSION, clampParam, toNorm, fromNorm, formatParam, defaultPatch,
   isGlobal, isSound, isSession, isPerf, carriesPerf, isDiscrete,
-} from './saviorsynth_web_v10_params.js';
-import { PRESETS } from './saviorsynth_web_v10_presets.js';
-import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v10_wavetable.js';
-import { chordName } from './saviorsynth_web_v10_perform.js';
-import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v10_drums.js';
-import { createInput } from './saviorsynth_web_v10_input.js';
-import { LOUD_TARGET, LOUD_TRIM_DB } from './saviorsynth_web_v10_loudnessdata.js';
-import { trimDbFor } from './saviorsynth_web_v10_loudness.js';
+} from './saviorsynth_web_v11_params.js';
+import { PRESETS } from './saviorsynth_web_v11_presets.js';
+import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v11_wavetable.js';
+import { chordName } from './saviorsynth_web_v11_perform.js';
+import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v11_drums.js';
+import { createInput } from './saviorsynth_web_v11_input.js';
+import { LOUD_TARGET, LOUD_TRIM_DB } from './saviorsynth_web_v11_loudnessdata.js';
+import { trimDbFor } from './saviorsynth_web_v11_loudness.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -27,7 +27,7 @@ const store = { // localStorage that never throws (private mode, blocked storage
   set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } },
 };
 const STORE = 'saviorsynth_web'; // stable key prefix: presets/mappings must survive version bumps (legacy versioned keys are still read)
-const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v10'];
+const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v11'];
 const getCompat = (name) => { let v = store.get(`${STORE}_${name}`); for (let i = 0; v === null && i < LEGACY.length; i++) v = store.get(`${LEGACY[i]}_${name}`); return v; };
 // IndexedDB for imported wavetables (2.6 MB each); every call degrades to a no-op when storage is unavailable
 const idb = {
@@ -69,11 +69,11 @@ const rnd = { target: 'ab', amount: 0.35 };
 try { const r = JSON.parse(getCompat('rand') || '{}'); if (['a', 'b', 'ab'].includes(r.target)) rnd.target = r.target; if (Number.isFinite(r.amount)) rnd.amount = Math.min(1, Math.max(0.05, r.amount)); } catch { /* ignore a corrupt value */ }
 const saveRnd = () => store.set(`${STORE}_rand`, JSON.stringify(rnd));
 let customName = 'Custom'; // LCD name while the sound is not a stored preset (Random / Mutate)
-// loudness matching (web addition): every preset is trimmed to the same perceived level (see saviorsynth_web_v10_loudness.js)
+// loudness matching (web addition): every preset is trimmed to the same perceived level (see saviorsynth_web_v11_loudness.js)
 const level = { on: getCompat('autolevel') !== '0', db: 0, id: 0, timer: 0, measured: 0 }; // measured counts finished live measurements (tests)
 let layerVals = defaultPatch(), layerName = 'Init (default)', layerLbl = null; // layer B's patch (only its sound parameters are used)
 let previewBank = null;
-let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v10_input.js), created before boot
+let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v11_input.js), created before boot
 
 function post(msg, transfer) { if (node) node.port.postMessage(msg, transfer || []); }
 
@@ -86,7 +86,7 @@ function set(i, v, opt = {}) {
   if (!opt.noHist) pushHistory();
   if (opt.vizOnly !== true) drawVisualsSoon();
   // a layer switched on/off (or re-balanced while on) changes the overall loudness: re-match (debounced while a slider is dragged)
-  if (i === P.LAYER_ON) levelMatch(200); else if ((i === P.LAYER_MIX || i === P.LAYER_VEL) && vals[P.LAYER_ON] >= 0.5) levelMatch(700);
+  if (i === P.LAYER_ON) { if (vals[P.LAYER_ON] >= 0.5) duck(4); levelMatch(200); } else if ((i === P.LAYER_MIX || i === P.LAYER_VEL) && vals[P.LAYER_ON] >= 0.5) levelMatch(700);
 }
 function refresh(i) { for (const f of widgets[i]) f(); }
 function refreshAll() { for (let i = 0; i < PARAM_COUNT; i++) refresh(i); drawVisualsSoon(); }
@@ -464,7 +464,7 @@ function loadPreset(idx) {
   // a layered preset restores layer B's patch and the layer switches (session params, so mergePreset kept the old ones)
   if (p.l) { setLayer(p.l, `${p.n} (from preset)`); for (const k of ['LAYER_ON', 'LAYER_MIX', 'LAYER_VEL']) merged[P[k]] = p.v[P[k]]; }
   loadVals(merged, { sound: true });
-  curPreset = idx; document.body.classList.remove('drawer'); markPreset(); commitHistory(); levelMatch(0);
+  curPreset = idx; document.body.classList.remove('drawer'); markPreset(); commitHistory(); if (idx >= PRESETS.length || p.l) duck(4); levelMatch(0);
 }
 function stepPreset(d) {
   if (!shown.length) return;
@@ -517,12 +517,16 @@ function doRandom(kind) {
     customName = kind === 'new' ? 'Random' : `${baseName} ~`; curPreset = -1;
   }
   if (t !== 'a') setLayer(kind === 'new' ? freshPatch(layerVals) : mutatePatch(layerVals, rnd.amount), kind === 'new' ? 'random' : `${layerName.replace(/( ~)+$/, '')} ~`);
+  duck(kind === 'new' ? 8 : 4, kind === 'new'); // protect the ears while the new sound is measured
   markPreset(); commitHistory(); levelMatch(0);
   toast(`${kind === 'new' ? 'Random' : 'Mutate'}: ${t === 'ab' ? 'layers A + B' : t === 'a' ? (layered ? 'layer A' : 'sound') : 'layer B'}`);
 }
 const randomize = () => doRandom('new');
 
 // ------------------------------------------------------------------ loudness matching
+/** A sound that has to be measured (random, mutated, user, layered) takes about 2 s to be level-matched. Until then it must not blast:
+ *  pull the level down at once (a new random sound by `db` below unity, anything else by `db` below the current trim); the measurement then sets the real trim. */
+function duck(db, fromUnity = false) { if (level.on) setTrim((fromUnity ? Math.min(level.db, 0) : level.db) - db); }
 function setTrim(db) { level.db = db; post({ type: 'trim', db }); updateLevelUI(); }
 /** Re-matches the level of the current sound: instant from the factory table for an unlayered factory preset, otherwise a background measurement in the audio worklet. */
 function levelMatch(delay = 0) {
@@ -808,15 +812,15 @@ async function start() {
     setMsg('Starting audio...');
     ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     await ctx.resume();
-    await ctx.audioWorklet.addModule(`./saviorsynth_web_v10_worklet.js?v=${APP_VERSION}`);
-    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v10', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    await ctx.audioWorklet.addModule(`./saviorsynth_web_v11_worklet.js?v=${APP_VERSION}`);
+    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v11', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     const readyP = new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('engine start timed out')), 30000); node.port.onmessage = (e) => { const m = e.data; if (m.type === 'ready') { clearTimeout(t); res(); } else if (m.type === 'error') { clearTimeout(t); rej(new Error(m.message)); } }; });
     setMsg('Building wavetables...');
     // The bank is built once in a worker (UI and audio threads stay free); if workers are unavailable the worklet and the page build their own.
     let tables = null;
     try {
       tables = await new Promise((res, rej) => {
-        const w = new Worker(`./saviorsynth_web_v10_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
+        const w = new Worker(`./saviorsynth_web_v11_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
         w.onmessage = (e) => { clearTimeout(t); w.terminate(); if (e.data.type === 'bank') { previewBank = { mips: 1, tables: e.data.preview }; res(e.data.tables); } else rej(new Error(e.data.message)); };
         w.onerror = (e) => { clearTimeout(t); rej(new Error(e.message || 'wavetable worker failed')); };
         w.postMessage({ type: 'gen' });
@@ -834,7 +838,7 @@ async function start() {
     levelMatch(0); // trim for the sound the page starts with
     input.autoStart(); // reconnects MIDI silently when permission was granted before
     idb.all().then((o) => { let n = 0; for (const [k, d] of Object.entries(o || {})) { const slot = +k; if (slot >= 0 && slot < 16 && d instanceof Float32Array && d.length === 32 * 10 * 2048) { userTables[slot] = d; post({ type: 'usertable', slot, data: d.slice() }); n++; } } if (n) { drawVisualsSoon(); toast(`Restored ${n} imported wavetable${n === 1 ? '' : 's'}`); } });
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v10_sw.js`).catch((e) => console.warn('service worker not registered', e));
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v11_sw.js`).catch((e) => console.warn('service worker not registered', e));
     ready = true;
     $('#start').hidden = true; $('#app').hidden = false;
     document.querySelectorAll('[data-ver]').forEach((e) => { e.textContent = `web ${VERSION}`; });

@@ -1,6 +1,6 @@
-// saviorsynth_web_v10_perform.js -- performance stage (port of perform.rs): one-key chords, scale-degree chords,
+// saviorsynth_web_v11_perform.js -- performance stage (port of perform.rs): one-key chords, scale-degree chords,
 // progressions and the arpeggiator. Sits between incoming note events and the voice engine; runs once per render block.
-import { P } from './saviorsynth_web_v10_params.js';
+import { P } from './saviorsynth_web_v11_params.js';
 
 export const BLOCK_SAMPLES = 16;
 const MAXN = 32, MAXS = 96, MAXKEYS = 16, MAXOUT = 160;

@@ -1,11 +1,11 @@
 // Level-match check: re-measures every factory preset WITH its trim applied and verifies they are all equally loud.
 // usage: node tools/loudness_check.mjs [maxPresets]   (~2.5 minutes for all 372)
-import { WaveBank } from '../saviorsynth_web_v10_wavetable.js';
-import { Engine } from '../saviorsynth_web_v10_engine.js';
-import { PRESETS } from '../saviorsynth_web_v10_presets.js';
-import { PARAM_COUNT, clampParam } from '../saviorsynth_web_v10_params.js';
-import { makeProbe, MAX_TRIM_DB, MIN_TRIM_DB, PEAK_CEIL } from '../saviorsynth_web_v10_loudness.js';
-import { LOUD_TARGET, LOUD_TRIM_DB } from '../saviorsynth_web_v10_loudnessdata.js';
+import { WaveBank } from '../saviorsynth_web_v11_wavetable.js';
+import { Engine } from '../saviorsynth_web_v11_engine.js';
+import { PRESETS } from '../saviorsynth_web_v11_presets.js';
+import { PARAM_COUNT, clampParam } from '../saviorsynth_web_v11_params.js';
+import { makeProbe, MAX_TRIM_DB, MIN_TRIM_DB, PEAK_CEIL } from '../saviorsynth_web_v11_loudness.js';
+import { LOUD_TARGET, LOUD_TRIM_DB } from '../saviorsynth_web_v11_loudnessdata.js';
 const SR = 48000, bank = WaveBank.generate(), N = Math.min(PRESETS.length, +(process.argv[2] || PRESETS.length));
 let bad = 0; const dev = [], capped = [];
 if (LOUD_TRIM_DB.length !== PRESETS.length) { console.log(`FAIL table has ${LOUD_TRIM_DB.length} entries for ${PRESETS.length} presets - rerun tools/make_loudness.mjs`); process.exit(1); }

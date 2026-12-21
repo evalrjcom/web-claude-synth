@@ -1,14 +1,14 @@
-// saviorsynth_web_v10_engine.js -- real-time synthesis engine (port of engine.rs).
+// saviorsynth_web_v11_engine.js -- real-time synthesis engine (port of engine.rs).
 // 16-voice polyphony, two wavetable oscillators with unison + warp + FM/feedback, sub + noise + texture, SVF / ladder
 // filters, 3 envelopes, 4 LFOs, 8-slot mod matrix, chord / arp stage, FX chain, drum machine and looper.
 // Pure JS with no DOM / Web Audio dependency: runs inside the AudioWorklet and in Node (headless self-test).
-import { P, PARAMS, PARAM_COUNT, OSC, ENV, LFO, MODS, MD, SYNC_BEATS, clampParam, isDiscrete, defaultPatch } from './saviorsynth_web_v10_params.js';
-import { WaveBank, N_FRAMES, N_TABLES, N_USER, N_MIPS, TABLE_SIZE } from './saviorsynth_web_v10_wavetable.js';
-import { flush, tanhFast, xorshift, polyblep, noteToHz, Svf, SvfCoef, Dec2, F_LOW, F_HIGH, F_BAND, F_NOTCH } from './saviorsynth_web_v10_dsp.js';
-import { Fx } from './saviorsynth_web_v10_fx.js';
-import { Drums } from './saviorsynth_web_v10_drums.js';
-import { Looper, LState } from './saviorsynth_web_v10_looper.js';
-import { Performer } from './saviorsynth_web_v10_perform.js';
+import { P, PARAMS, PARAM_COUNT, OSC, ENV, LFO, MODS, MD, SYNC_BEATS, clampParam, isDiscrete, defaultPatch } from './saviorsynth_web_v11_params.js';
+import { WaveBank, N_FRAMES, N_TABLES, N_USER, N_MIPS, TABLE_SIZE } from './saviorsynth_web_v11_wavetable.js';
+import { flush, tanhFast, xorshift, polyblep, noteToHz, Svf, SvfCoef, Dec2, F_LOW, F_HIGH, F_BAND, F_NOTCH } from './saviorsynth_web_v11_dsp.js';
+import { Fx } from './saviorsynth_web_v11_fx.js';
+import { Drums } from './saviorsynth_web_v11_drums.js';
+import { Looper, LState } from './saviorsynth_web_v11_looper.js';
+import { Performer } from './saviorsynth_web_v11_perform.js';
 
 export const BLOCK = 16;
 export const MAX_VOICES = 16;
@@ -394,6 +394,7 @@ class Voice {
 const NM_NONE = 255, NM_DROP = 254;
 const MAJOR = [1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1];
 const MINOR = [1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0];
+const LIM_CEIL = 0.95, LIM_LA = 48; // limiter ceiling; look-ahead in samples (1 ms at 48 kHz)
 const softClip = (x) => { const a = Math.abs(x); return a < 0.8 ? x : Math.sign(x) * (0.8 + 0.2 * tanhFast((a - 0.8) * 5)); };
 
 // event kinds
@@ -410,6 +411,9 @@ export class Engine {
     // layer B (port of engine.rs v18): voice i of B mirrors voice i of A (same note / gate / age) but renders with its own patch
     this.voicesB = Array.from({ length: MAX_VOICES }, (_, i) => { const v = new Voice(Math.imul(0x85EBCA6B, i + 7)); v.age = -1; return v; });
     this.layerFx = true; this.fxB = null; this.blB = null; this.brB = null; this.bTail = 0; // layer B through its own effects chain (web addition; false = desktop behaviour: one shared chain)
+    this.limRel = 1 - Math.exp(-1 / (0.15 * sr));
+    this.limNeed = new Float32Array(LIM_LA).fill(1); this.limBox = new Float32Array(LIM_LA).fill(1); this.limDL = new Float32Array(LIM_LA); this.limDR = new Float32Array(LIM_LA);
+    this.limW = 0; this.limEnv = 1; this.limSum = LIM_LA; this.limG = 1; this.limOn = true; // output peak limiter (web addition): gain, enable
     this.trim = 1; this.trimCur = 1; // loudness-match gain (linear), ramped per block; set by setTrimDb
     this.targetB = defaultPatch(); this.routeLow = 0; this.routeLead = 0; this.snapB = Float32Array.from(this.targetB); this.globLfoB = new Float64Array(4);
     this.ecoefB = [new EnvCoef(), new EnvCoef(), new EnvCoef()];
@@ -445,6 +449,8 @@ export class Engine {
   resetLayer() { this.targetB.set(defaultPatch()); }
   /** true (default): the layers are equal partners - layer B has its own effects chain (reverb, delay, chorus, distortion ... of ITS patch) and outlives a layer A whose envelope has ended - so A and B can be swapped without changing the sound. false: exactly the desktop's behaviour (one shared effects chain; B ends with A). */
   setLayerFx(on) { this.layerFx = !!on; }
+  /** Output peak limiter on/off (default on). Off = the desktop's plain soft clip only. */
+  setLimiter(on) { this.limOn = !!on; this.limNeed.fill(1); this.limBox.fill(1); this.limDL.fill(0); this.limDR.fill(0); this.limW = 0; this.limEnv = 1; this.limSum = LIM_LA; this.limG = 1; }
   /** Loudness-match trim in dB (web addition, not a patch parameter). Clamped to a sane range; non-numbers mean 0 dB. */
   setTrimDb(db) { const d = Number.isFinite(db) ? Math.min(24, Math.max(-36, db)) : 0; this.trim = Math.pow(10, d / 20); }
   /** Split zone routing (web addition, not a patch parameter): 0 = both layers per the crossfade, 1 = layer A only, 2 = layer B only. */
@@ -678,7 +684,8 @@ export class Engine {
     this.loopPos = this.looper.progress();
     this.drumStep = this.drums.curStep;
     this.fx.beginBlock(s, bpm);
-    this.trimCur += (this.trim - this.trimCur) * 0.2; // smooth, click-free level changes
+    // level changes are click-free: a cut is followed in ~10 ms, a boost glides in over ~0.25 s so a late measurement never jumps the volume up
+    this.trimCur += (this.trim - this.trimCur) * (this.trim < this.trimCur ? 0.03 : 0.0012);
     const m = s[P.MASTER], mg = m * m * 2 * this.trimCur;
     const dl = this.dl, dr = this.dr; dl.fill(0); dr.fill(0);
     this.drums.process(s, bpm, this.sr, dl, dr);
@@ -693,7 +700,20 @@ export class Engine {
       l *= mg; r *= mg;
       if (!(Number.isFinite(l) && Number.isFinite(r))) { l = 0; r = 0; }
       lp.process(l, r, lvol);
-      l = softClip(l + lp.outL); r = softClip(r + lp.outR);
+      l += lp.outL; r += lp.outR;
+      if (this.limOn) {
+        // peak limiter: ceiling 0.95 (about -0.4 dBFS), ~0.4 ms attack, 150 ms release; runs before the soft clip so loud random / mutated /
+        // layered patches are pulled down smoothly instead of being squashed into the clipper's distortion
+        const k = this.limW, pk = Math.max(Math.abs(l), Math.abs(r)), need = pk > LIM_CEIL ? LIM_CEIL / pk : 1;
+        this.limNeed[k] = need;
+        let m = 1; for (let j = 0; j < LIM_LA; j++) if (this.limNeed[j] < m) m = this.limNeed[j]; // lowest gain needed in the last 1 ms
+        this.limEnv = m < this.limEnv ? m : this.limEnv + (m - this.limEnv) * this.limRel; // instant attack, slow release
+        this.limSum += this.limEnv - this.limBox[k]; this.limBox[k] = this.limEnv; // 1 ms moving average: the gain glides down BEFORE the peak arrives
+        const g = this.limSum / LIM_LA, ol = this.limDL[k], or = this.limDR[k]; this.limDL[k] = l; this.limDR[k] = r; // audio is delayed by the same 1 ms
+        this.limW = k + 1 === LIM_LA ? 0 : k + 1; this.limG = g;
+        l = ol * g; r = or * g;
+      }
+      l = softClip(l); r = softClip(r);
       this.stageL[i] = l; this.stageR[i] = r;
       this.pkL = Math.max(this.pkL * 0.9998, Math.abs(l)); this.pkR = Math.max(this.pkR * 0.9998, Math.abs(r));
       if ((++this.scopeCtr & 3) === 0) { this.scope[this.scopePos] = 0.5 * (l + r); this.scopePos = (this.scopePos + 1) % SCOPE_LEN; }

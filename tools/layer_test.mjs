@@ -1,14 +1,14 @@
 // Layer B tests - a port of the desktop's offline.rs layer tests (crossfade ends, equal power, velocity crossover, no stuck voices, panic).
 // usage: node tools/layer_test.mjs
-import { WaveBank } from '../saviorsynth_web_v10_wavetable.js';
-import { Engine } from '../saviorsynth_web_v10_engine.js';
-import { P, defaultPatch } from '../saviorsynth_web_v10_params.js';
+import { WaveBank } from '../saviorsynth_web_v11_wavetable.js';
+import { Engine } from '../saviorsynth_web_v11_engine.js';
+import { P, defaultPatch } from '../saviorsynth_web_v11_params.js';
 const SR = 48000, bank = WaveBank.generate();
 let fails = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${extra ? '  ' + extra : ''}`); if (!ok) fails++; };
 const patch = (tw) => { const v = defaultPatch(); for (const [k, x] of tw) v[P[k]] = x; return v; };
 function render(note, vel, main, layerB, lay) {
-  const e = new Engine(SR, bank);
+  const e = new Engine(SR, bank); e.setLimiter(false); // sample-exact comparisons: no look-ahead delay
   e.loadPatch(patch([...main, ...lay])); e.loadLayer(patch(layerB)); e.snapNow();
   e.noteOn(note, vel);
   const L = new Float32Array(4 * 2400), R = new Float32Array(4 * 2400);
@@ -54,11 +54,11 @@ check('velocity crossfade: hard note -> layer B', same(render(60, 127, aTw, bTw,
 {
   const sp = [['SPLIT_ON', 1], ['SPLIT_KEY', 60]];
   const run = (note, low, lead, lay) => {
-    const e = new Engine(SR, bank);
+    const e = new Engine(SR, bank); e.setLimiter(false);
     e.loadPatch(patch([...aTw, ...sp, ...lay])); e.loadLayer(patch(bTw)); e.setRoute(low, lead); e.snapNow(); e.noteOn(note, 100);
     const L = new Float32Array(9600), R = new Float32Array(9600); e.fill(L, R, L.length); return L;
   };
-  const off = [['LAYER_ON', 0]], mixed = on(0.5), offB = (note) => { const e = new Engine(SR, bank); e.loadPatch(patch([...bTw, ...sp, ['LAYER_ON', 0]])); e.snapNow(); e.noteOn(note, 100); const L = new Float32Array(9600), R = new Float32Array(9600); e.fill(L, R, L.length); return L; };
+  const off = [['LAYER_ON', 0]], mixed = on(0.5), offB = (note) => { const e = new Engine(SR, bank); e.setLimiter(false); e.loadPatch(patch([...bTw, ...sp, ['LAYER_ON', 0]])); e.snapNow(); e.noteOn(note, 100); const L = new Float32Array(9600), R = new Float32Array(9600); e.fill(L, R, L.length); return L; };
   check('split: lower zone -> A only', same(run(48, 1, 2, mixed), run(48, 0, 0, off)));
   check('split: lower zone -> B only', same(run(48, 2, 1, mixed), offB(48)));
   check('split: lead zone -> B only', same(run(72, 1, 2, mixed), offB(72)));
@@ -69,7 +69,7 @@ check('velocity crossfade: hard note -> layer B', same(render(60, 127, aTw, bTw,
 
 // swap symmetry: lead in A + stab in B must sound like stab in A + lead in B (layer B has its own effects chain)
 {
-  const { PRESETS } = await import('../saviorsynth_web_v10_presets.js');
+  const { PRESETS } = await import('../saviorsynth_web_v11_presets.js');
   // a dry, sustained lead and a short, wet stab (reverb + delay + chorus): the effects are what swapping used to change
   const base = PRESETS.find((p) => p.n === 'Init Saw');
   const lead = { v: Array.from(base.v) }, stab = { v: Array.from(base.v) };

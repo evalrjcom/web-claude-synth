@@ -1,9 +1,9 @@
 // Fuzz test: random (and hostile) notes, params, layer patches, split routing, sustain, panic and loop/drum events.
 // Fails on a thrown exception, any non-finite / absurdly loud sample, or voices that never die after a panic.
 // usage: node tools/fuzz_test.mjs [iterations=40] [seed=1]
-import { WaveBank } from '../saviorsynth_web_v10_wavetable.js';
-import { Engine, EV } from '../saviorsynth_web_v10_engine.js';
-import { PARAM_COUNT } from '../saviorsynth_web_v10_params.js';
+import { WaveBank } from '../saviorsynth_web_v11_wavetable.js';
+import { Engine, EV } from '../saviorsynth_web_v11_engine.js';
+import { PARAM_COUNT } from '../saviorsynth_web_v11_params.js';
 const ITER = +(process.argv[2] || 40), SEED0 = +(process.argv[3] || 1);
 const bank = WaveBank.generate();
 let fails = 0;
@@ -33,7 +33,7 @@ for (let it = 0; it < ITER; it++) {
       else if (r < 0.93) e.snapNow();
       for (let b = 0, n = 1 + ri(4); b < n; b++) {
         e.fill(L, R, 480);
-        for (let i = 0; i < 480; i++) if (!Number.isFinite(L[i]) || !Number.isFinite(R[i]) || Math.abs(L[i]) > 8 || Math.abs(R[i]) > 8) { bad = `bad sample ${L[i]},${R[i]} at step ${step}`; break; }
+        for (let i = 0; i < 480; i++) if (!Number.isFinite(L[i]) || !Number.isFinite(R[i]) || Math.abs(L[i]) > 1 || Math.abs(R[i]) > 1) { bad = `bad sample ${L[i]},${R[i]} at step ${step}`; break; }
         if (bad) break;
       }
     }

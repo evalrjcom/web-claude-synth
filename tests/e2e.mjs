@@ -84,13 +84,16 @@ try {
 
   // ---- loudness matching + Random / Mutate ----
   const sv0 = 'window.__saviorsynth';
-  const LD = await import('../saviorsynth_web_v10_loudnessdata.js'), PR = await import('../saviorsynth_web_v10_presets.js');
+  const LD = await import('../saviorsynth_web_v11_loudnessdata.js'), PR = await import('../saviorsynth_web_v11_presets.js');
   const iRiser = PR.PRESETS.findIndex((p) => p.n === 'Noise Riser'), iLoud = LD.LOUD_TRIM_DB.indexOf(Math.min(...LD.LOUD_TRIM_DB));
   await page.evaluate(`${sv0}.loadPreset(${iRiser})`); await page.waitForTimeout(300);
   check('level match: factory preset uses the table trim', Math.abs((await page.evaluate(`${sv0}.level.db`)) - LD.LOUD_TRIM_DB[iRiser]) < 0.01, String(LD.LOUD_TRIM_DB[iRiser]));
   await page.evaluate(`${sv0}.loadPreset(${iLoud})`); await page.waitForTimeout(300);
   check('level match: loud preset is turned down', (await page.evaluate(`${sv0}.level.db`)) < -3);
-  await page.evaluate(`${sv0}.doRandom('new')`); await page.waitForTimeout(4500);
+  await page.evaluate(`${sv0}.loadPreset(0)`); await page.waitForTimeout(200); const tr0 = await page.evaluate(`${sv0}.level.db`);
+  await page.evaluate(`${sv0}.doRandom('new')`); await page.waitForTimeout(60);
+  check('random ducks the level at once (before it is measured)', (await page.evaluate(`${sv0}.level.db`)) <= Math.min(tr0, 0) - 7.9, `${tr0} -> ${await page.evaluate(`${sv0}.level.db`)}`);
+  await page.waitForTimeout(4500);
   const rl = await page.evaluate(`${sv0}.level.db`);
   check('level match: a random patch is measured live and trimmed', Number.isFinite(rl) && rl >= -18 && rl <= 12 && rl !== LD.LOUD_TRIM_DB[iLoud], String(rl));
   await page.click('#tabs button:text-is("Tools")'); await page.click('button:text-is("Auto-level presets")'); await page.waitForTimeout(300);
