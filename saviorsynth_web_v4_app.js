@@ -1,12 +1,13 @@
-// saviorsynth_web_v3_app.js - UI + audio glue for saviorsynth web v3 (main thread).
+// saviorsynth_web_v4_app.js - UI + audio glue for saviorsynth web v4 (main thread).
 import {
   PARAMS, PARAM_COUNT, P, indexOf, APP_ID, VERSION, APP_VERSION, clampParam, toNorm, fromNorm, formatParam, defaultPatch,
   isGlobal, isSound, isSession, isPerf, carriesPerf, isDiscrete,
-} from './saviorsynth_web_v3_params.js';
-import { PRESETS } from './saviorsynth_web_v3_presets.js';
-import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v3_wavetable.js';
-import { chordName } from './saviorsynth_web_v3_perform.js';
-import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v3_drums.js';
+} from './saviorsynth_web_v4_params.js';
+import { PRESETS } from './saviorsynth_web_v4_presets.js';
+import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v4_wavetable.js';
+import { chordName } from './saviorsynth_web_v4_perform.js';
+import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v4_drums.js';
+import { createInput } from './saviorsynth_web_v4_input.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -24,7 +25,7 @@ const store = { // localStorage that never throws (private mode, blocked storage
   set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } },
 };
 const STORE = 'saviorsynth_web'; // stable key prefix: presets/mappings must survive version bumps (legacy versioned keys are still read)
-const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v3'];
+const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v4'];
 const getCompat = (name) => { let v = store.get(`${STORE}_${name}`); for (let i = 0; v === null && i < LEGACY.length; i++) v = store.get(`${LEGACY[i]}_${name}`); return v; };
 // IndexedDB for imported wavetables (2.6 MB each); every call degrades to a no-op when storage is unavailable
 const idb = {
@@ -55,7 +56,7 @@ let curPreset = -1, userPresets = [];
 let status = { peakL: 0, peakR: 0, voices: 0, chordRoot: -1, chordMask: 0, loopState: 0, loopPos: 0, drumStep: -1, bpmLock: false, scope: null };
 const userTables = new Array(16).fill(null);
 let previewBank = null;
-const midi = { learn: false, target: -1, map: {}, access: null };
+let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v4_input.js), created before boot
 
 function post(msg, transfer) { if (node) node.port.postMessage(msg, transfer || []); }
 
@@ -130,7 +131,6 @@ function knob(key, label) {
   const stepN = isDiscrete(i) ? 1 / Math.max(1, p.max - p.min) : 0.01;
   let drag = null;
   root.addEventListener('pointerdown', (e) => {
-    if (midi.learn) { midi.target = i; markLearn(root); e.preventDefault(); return; }
     root.setPointerCapture(e.pointerId); root.focus({ preventScroll: true });
     drag = { y: e.clientY, n: toNorm(i, vals[i]) }; e.preventDefault();
   });
@@ -151,8 +151,6 @@ function knob(key, label) {
   widgets[i].push(upd); upd();
   return root;
 }
-function markLearn(root) { document.querySelectorAll('.knob.learn').forEach((k) => k.classList.remove('learn')); root.classList.add('learn'); toast(`MIDI learn: move a controller for "${PARAMS[midi.target].n}"`); }
-
 function select(key, label) {
   const i = indexOf(key), p = PARAMS[i];
   const s = el('select', { 'aria-label': p.n, 'data-key': key }, p.names.map((n, k) => el('option', { value: k, text: n })));
@@ -284,6 +282,7 @@ function buildTabs() {
   ];
   tabs.Drums = [drumPanel(), looperPanel()];
   tabs.Tools = [toolsPanel()];
+  tabs.Input = [input.panel()];
   return tabs;
 }
 let chordInfo = null, stepBtns = [], loopBtns = {}, loopBar = null, loopLbl = null;
@@ -326,12 +325,9 @@ function toolsPanel() {
   fileW.addEventListener('change', async () => { const f = fileW.files[0]; fileW.value = ''; if (f) importWavetable(f, +slot.value); });
   const recBtn = el('button', { type: 'button', class: 'rec', 'aria-pressed': 'false', text: 'Record WAV', onclick: toggleRec });
   recBtn.id = 'recBtn';
-  const midiBtn = el('button', { type: 'button', text: 'Enable MIDI', onclick: enableMidi }); midiBtn.id = 'midiBtn';
-  const learn = el('button', { type: 'button', 'aria-pressed': 'false', text: 'MIDI learn', onclick: (e) => { midi.learn = !midi.learn; midi.target = -1; e.currentTarget.setAttribute('aria-pressed', midi.learn); document.querySelectorAll('.knob.learn').forEach((k) => k.classList.remove('learn')); toast(midi.learn ? 'Click a knob, then move a MIDI controller' : 'MIDI learn off'); } });
   const forget = el('button', { type: 'button', text: 'Forget imported wavetables', onclick: async () => { await idb.clear(); userTables.fill(null); for (let k = 0; k < 16; k++) post({ type: 'usertable', slot: k, data: null }); drawVisualsSoon(); toast('Imported wavetables removed'); } });
-  const clr = el('button', { type: 'button', text: 'Forget mappings', onclick: () => { midi.map = {}; store.set(STORE + '_midimap', '{}'); toast('MIDI mappings cleared'); } });
   return panel('Tools',
-    row(recBtn, midiBtn, learn, clr),
+    row(recBtn),
     row(el('button', { type: 'button', text: 'Load preset file...', onclick: () => fileP.click() }), el('button', { type: 'button', text: 'Save preset file', onclick: savePresetFile }), el('button', { type: 'button', text: 'Save to browser', onclick: saveUserPreset }), fileP),
     row(el('label', { class: 'fld' }, 'Import wavetable into', slot), el('button', { type: 'button', text: 'Choose audio file...', onclick: () => fileW.click() }), forget, fileW),
     el('div', { class: 'val', style: 'color:var(--dim)', text: 'Wavetable import: a long sample is sliced into up to 32 frames of 2048 samples; a short one becomes a single cycle. Imported tables are kept in this browser (IndexedDB) until you remove them.' }));
@@ -566,7 +562,7 @@ function buildKeyboard() {
   const up = (e) => { if (ptr.has(e.pointerId)) { noteOff(ptr.get(e.pointerId)); ptr.delete(e.pointerId); } };
   keys.addEventListener('pointerup', up); keys.addEventListener('pointercancel', up); keys.addEventListener('lostpointercapture', up);
   const oct = el('div', { class: 'kbctl' }, el('button', { type: 'button', text: 'Oct -', onclick: () => shiftOct(-1) }), el('button', { type: 'button', text: 'Oct +', onclick: () => shiftOct(1) }),
-    el('button', { type: 'button', 'aria-pressed': 'false', text: 'Sustain', onclick: (e) => { const b = e.currentTarget; const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); post({ type: 'sustain', on }); } }));
+    el('button', { type: 'button', id: 'sustBtn', 'aria-pressed': 'false', text: 'Sustain', onclick: (e) => { const b = e.currentTarget; const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); post({ type: 'sustain', on }); } }));
   kb.append(pitch, modw, keys, oct);
 }
 function shiftOct(d) {
@@ -574,45 +570,6 @@ function shiftOct(d) {
   for (const [id, note] of ptr) { noteOff(note); ptr.delete(id); } // v2: no stuck notes when the key elements are rebuilt
   baseNote = n; buildKeyboard();
 }
-const KMAP = { KeyA: 0, KeyW: 1, KeyS: 2, KeyE: 3, KeyD: 4, KeyF: 5, KeyT: 6, KeyG: 7, KeyY: 8, KeyH: 9, KeyU: 10, KeyJ: 11, KeyK: 12, KeyO: 13, KeyL: 14, KeyP: 15, Semicolon: 16 };
-window.addEventListener('keydown', (e) => {
-  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || !ready) return;
-  const t = e.target; if (t && (t.tagName === 'INPUT' && t.type !== 'range' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
-  if (e.code === 'KeyZ') { shiftOct(-1); return; } if (e.code === 'KeyX') { shiftOct(1); return; }
-  const k = KMAP[e.code]; if (k === undefined || down.has(e.code)) return;
-  const n = baseNote + 12 + k; down.set(e.code, n); noteOn(n, 100); e.preventDefault();
-});
-window.addEventListener('keyup', (e) => { const n = down.get(e.code); if (n !== undefined) { down.delete(e.code); noteOff(n); } });
-window.addEventListener('blur', () => { for (const [, n] of down) noteOff(n); down.clear(); });
-
-// ------------------------------------------------------------------ MIDI
-async function enableMidi() {
-  const b = $('#midiBtn');
-  if (!navigator.requestMIDIAccess) { toast('Web MIDI is not supported in this browser', true); return; }
-  try {
-    midi.access = await navigator.requestMIDIAccess({ sysex: false });
-    try { // v2: only keep well-formed CC -> known-key entries from storage
-      const raw = JSON.parse(getCompat('midimap') || '{}'); midi.map = {};
-      if (raw && typeof raw === 'object') for (const [cc, k] of Object.entries(raw)) if (/^\d{1,3}$/.test(cc) && +cc < 128 && typeof k === 'string' && indexOf(k) >= 0) midi.map[cc] = k;
-    } catch { midi.map = {}; }
-    const hook = () => { let n = 0; midi.access.inputs.forEach((inp) => { inp.onmidimessage = onMidi; n++; }); if (b) b.textContent = `MIDI: ${n} input${n === 1 ? '' : 's'}`; };
-    midi.access.onstatechange = hook; hook();
-  } catch (e) { toast('MIDI access was not granted', true); }
-}
-function onMidi(m) {
-  const d = m.data; if (!d || d.length < 2) return;
-  const st = d[0] & 0xf0, a = d[1], b = d.length > 2 ? d[2] : 0;
-  if (st === 0x90 && b > 0) noteOn(a, b); else if (st === 0x80 || st === 0x90) noteOff(a);
-  else if (st === 0xe0) post({ type: 'bend', v: clamp(((b << 7 | a) - 8192) / 8192, -1, 1) });
-  else if (st === 0xb0) {
-    if (a === 1) { post({ type: 'mod', v: b / 127 }); }
-    else if (a === 64) post({ type: 'sustain', on: b >= 64 });
-    else if (a === 123 || a === 120) post({ type: 'alloff' });
-    else if (midi.learn && midi.target >= 0) { midi.map[a] = PARAMS[midi.target].k; store.set(STORE + '_midimap', JSON.stringify(midi.map)); toast(`CC ${a} → ${PARAMS[midi.target].n}`); midi.target = -1; document.querySelectorAll('.knob.learn').forEach((k) => k.classList.remove('learn')); }
-    else { const k = midi.map[a], pi = typeof k === 'string' ? indexOf(k) : -1; if (pi >= 0) set(pi, fromNorm(pi, b / 127), { noHist: true }); } // v2: validated lookup
-  } else if (st === 0xc0) loadPreset(a);
-}
-
 // ------------------------------------------------------------------ recording
 const rec = { on: false, active: false, l: [], r: [], frames: 0 };
 const MAX_REC_SECS = 300;
@@ -656,6 +613,12 @@ async function importWavetable(f, slot) {
   } catch (e) { toast(`Could not import: ${e.message}`, true); }
 }
 
+// ------------------------------------------------------------------ input (MIDI controller + computer keyboard)
+input = createInput({
+  el, STORE, store, getCompat, PARAMS, indexOf, fromNorm, post, set, noteOn, noteOff, loadPreset, toast,
+  presetCount: () => allPresets().length, shiftOct, baseNote: () => baseNote, isReady: () => ready,
+});
+
 // ------------------------------------------------------------------ boot
 function showTab(name, tabs, btns) {
   for (const k in tabs) { tabs[k].classList.toggle('show', k === name); btns[k].setAttribute('aria-selected', k === name); btns[k].classList.toggle('on', k === name); }
@@ -681,15 +644,15 @@ async function start() {
     setMsg('Starting audio...');
     ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     await ctx.resume();
-    await ctx.audioWorklet.addModule(`./saviorsynth_web_v3_worklet.js?v=${APP_VERSION}`);
-    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v3', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    await ctx.audioWorklet.addModule(`./saviorsynth_web_v4_worklet.js?v=${APP_VERSION}`);
+    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v4', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     const readyP = new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('engine start timed out')), 30000); node.port.onmessage = (e) => { const m = e.data; if (m.type === 'ready') { clearTimeout(t); res(); } else if (m.type === 'error') { clearTimeout(t); rej(new Error(m.message)); } }; });
     setMsg('Building wavetables...');
     // The bank is built once in a worker (UI and audio threads stay free); if workers are unavailable the worklet and the page build their own.
     let tables = null;
     try {
       tables = await new Promise((res, rej) => {
-        const w = new Worker(`./saviorsynth_web_v3_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
+        const w = new Worker(`./saviorsynth_web_v4_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
         w.onmessage = (e) => { clearTimeout(t); w.terminate(); if (e.data.type === 'bank') { previewBank = { mips: 1, tables: e.data.preview }; res(e.data.tables); } else rej(new Error(e.data.message)); };
         w.onerror = (e) => { clearTimeout(t); rej(new Error(e.message || 'wavetable worker failed')); };
         w.postMessage({ type: 'gen' });
@@ -703,8 +666,9 @@ async function start() {
     node.onprocessorerror = () => toast('Audio engine stopped (processor error). Reload the page.', true);
     loadUserPresets();
     buildApp();
+    input.autoStart(); // reconnects MIDI silently when permission was granted before
     idb.all().then((o) => { let n = 0; for (const [k, d] of Object.entries(o || {})) { const slot = +k; if (slot >= 0 && slot < 16 && d instanceof Float32Array && d.length === 32 * 10 * 2048) { userTables[slot] = d; post({ type: 'usertable', slot, data: d.slice() }); n++; } } if (n) { drawVisualsSoon(); toast(`Restored ${n} imported wavetable${n === 1 ? '' : 's'}`); } });
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v3_sw.js`).catch((e) => console.warn('service worker not registered', e));
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v4_sw.js`).catch((e) => console.warn('service worker not registered', e));
     ready = true;
     $('#start').hidden = true; $('#app').hidden = false;
     document.querySelectorAll('[data-ver]').forEach((e) => { e.textContent = `web ${VERSION}`; });
@@ -727,4 +691,4 @@ function onNodeMsg(e) {
   }
 }
 $('#startBtn').addEventListener('click', start);
-window.__saviorsynth = { vals, set, loadPreset, idx: indexOf, userTableCount: () => userTables.filter(Boolean).length, get status() { return status; }, noteOn, noteOff, get ready() { return ready; } }; // handle for automated tests
+window.__saviorsynth = { input, vals, set, loadPreset, idx: indexOf, userTableCount: () => userTables.filter(Boolean).length, get status() { return status; }, noteOn, noteOff, get ready() { return ready; } }; // handle for automated tests

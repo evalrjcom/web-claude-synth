@@ -27,6 +27,13 @@ function wav(seconds = 1, sr = 44100) { // 2048-sample-cycle sawtooth test file
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
+  await context.addInitScript(() => { // a fake MIDI device the test can drive
+    const inputs = new Map(), access = { inputs, onstatechange: null };
+    const dev = { id: 'in1', name: 'Test Keys', manufacturer: 'ACME', state: 'connected', type: 'input', onmidimessage: null };
+    inputs.set('in1', dev);
+    window.__fakeMidi = { send: (...bytes) => dev.onmidimessage && dev.onmidimessage({ data: Uint8Array.from(bytes) }), unplug: () => { inputs.delete('in1'); access.onstatechange && access.onstatechange({ port: dev }); } };
+    navigator.requestMIDIAccess = async () => access;
+  });
   const page = await context.newPage(), problems = [];
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error' || /falling back/.test(m.text())) problems.push(`${m.type()}: ${m.text()}`); });
@@ -47,6 +54,33 @@ try {
   await page.click('#tabs button:text-is("Drums")'); await page.selectOption('select[aria-label="Drum pattern"]', '0'); await page.click('button:text-is("Run")'); await page.waitForTimeout(1200);
   check('drum machine runs', (await page.evaluate('window.__saviorsynth.status.drumStep')) >= 0);
 
+
+  // ---- MIDI controller + computer keyboard ----
+  const voices = async () => { await page.waitForTimeout(450); return page.evaluate('window.__saviorsynth.status.voices'); };
+  await page.keyboard.press('Escape'); await page.click('#tabs button:text-is("Input")'); await page.click('button:text-is("Enable MIDI")');
+  check('MIDI device listed', (await page.locator('label:has-text("Test Keys")').count()) === 1);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+  await page.evaluate('window.__fakeMidi.send(0x90, 64, 100)'); check('MIDI note on', (await voices()) === 1);
+  await page.evaluate('window.__fakeMidi.send(0x90, 64, 0)'); await page.evaluate('window.__fakeMidi.send(0xB0, 123, 0)'); check('MIDI note off / all-notes-off', (await voices()) === 0);
+  await page.evaluate('window.__fakeMidi.send(0xB0, 64, 127)'); check('sustain pedal reflected in the UI', (await page.getAttribute('#sustBtn', 'aria-pressed')) === 'true');
+  await page.evaluate('window.__fakeMidi.send(0xB0, 64, 0)');
+  await page.selectOption('select[aria-label="Channel"]', '2'); await page.evaluate('window.__fakeMidi.send(0x90, 60, 100)');
+  check('channel filter drops other channels', (await voices()) === 0);
+  await page.evaluate('window.__fakeMidi.send(0x91, 60, 100)'); check('channel filter accepts its channel', (await voices()) === 1);
+  await page.evaluate('window.__fakeMidi.send(0xB1, 123, 0)'); await page.selectOption('select[aria-label="Channel"]', '0');
+  // MIDI learn onto a knob that lives on another tab
+  await page.click('button:text-is("MIDI learn")'); await page.click('#tabs button:text-is("Sound")');
+  const cut0 = await page.evaluate('window.__saviorsynth.vals[window.__saviorsynth.idx("F_CUT")]');
+  await page.locator('.knob[data-key="F_CUT"]').click(); await page.evaluate('window.__fakeMidi.send(0xB0, 20, 127)'); await page.waitForTimeout(100);
+  await page.evaluate('window.__fakeMidi.send(0xB0, 20, 0)'); await page.waitForTimeout(100);
+  const cut1 = await page.evaluate('window.__saviorsynth.vals[window.__saviorsynth.idx("F_CUT")]');
+  check('MIDI learn maps a CC to a knob', cut1 < cut0 || cut1 !== cut0, `${cut0} -> ${cut1}`);
+  // computer keyboard: tracker layout + sustain with Space
+  await page.click('#tabs button:text-is("Input")'); await page.selectOption('select[aria-label="Computer keyboard layout"]', 'tracker');
+  await page.keyboard.down('KeyQ'); check('two-row layout plays notes', (await voices()) === 1); await page.keyboard.up('KeyQ');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(200);
+  await page.evaluate('window.__fakeMidi.unplug()'); await page.waitForTimeout(150);
+  check('unplugged device disappears', (await page.locator('label:has-text("Test Keys")').count()) === 0);
   await page.click('#tabs button:text-is("Tools")');
   fs.writeFileSync('/tmp/fuzz.scpreset', 'name=Fuzz\nconstructor=1\n__proto__=2\ntoString=3\nMASTER=0.5\n');
   await page.setInputFiles('input[accept=".scpreset,.txt,text/plain"]', '/tmp/fuzz.scpreset'); await page.waitForTimeout(300);
