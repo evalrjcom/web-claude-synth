@@ -17,6 +17,7 @@ jobs:
       - run: for f in saviorsynth_web_*.js tools/*.mjs tests/*.mjs; do node --check "$f"; done
       - run: node tools/selftest.mjs all 0.5        # every preset: no NaN, no silence, no clipping
       - run: node tools/fidelity_check.mjs          # must not drift from the Rust reference (baseline + 3 dB)
+      - run: node tools/layer_test.mjs              # layer B: crossfade maths, voice lifecycle, hostile values
       - run: npm install --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
       - run: node tests/e2e.mjs

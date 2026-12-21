@@ -1,13 +1,13 @@
-// saviorsynth_web_v4_app.js - UI + audio glue for saviorsynth web v4 (main thread).
+// saviorsynth_web_v5_app.js - UI + audio glue for saviorsynth web v5 (main thread).
 import {
   PARAMS, PARAM_COUNT, P, indexOf, APP_ID, VERSION, APP_VERSION, clampParam, toNorm, fromNorm, formatParam, defaultPatch,
   isGlobal, isSound, isSession, isPerf, carriesPerf, isDiscrete,
-} from './saviorsynth_web_v4_params.js';
-import { PRESETS } from './saviorsynth_web_v4_presets.js';
-import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v4_wavetable.js';
-import { chordName } from './saviorsynth_web_v4_perform.js';
-import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v4_drums.js';
-import { createInput } from './saviorsynth_web_v4_input.js';
+} from './saviorsynth_web_v5_params.js';
+import { PRESETS } from './saviorsynth_web_v5_presets.js';
+import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v5_wavetable.js';
+import { chordName } from './saviorsynth_web_v5_perform.js';
+import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v5_drums.js';
+import { createInput } from './saviorsynth_web_v5_input.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -25,7 +25,7 @@ const store = { // localStorage that never throws (private mode, blocked storage
   set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } },
 };
 const STORE = 'saviorsynth_web'; // stable key prefix: presets/mappings must survive version bumps (legacy versioned keys are still read)
-const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v4'];
+const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v5'];
 const getCompat = (name) => { let v = store.get(`${STORE}_${name}`); for (let i = 0; v === null && i < LEGACY.length; i++) v = store.get(`${LEGACY[i]}_${name}`); return v; };
 // IndexedDB for imported wavetables (2.6 MB each); every call degrades to a no-op when storage is unavailable
 const idb = {
@@ -55,8 +55,9 @@ const morph = { a: null, b: null, t: 0 };
 let curPreset = -1, userPresets = [];
 let status = { peakL: 0, peakR: 0, voices: 0, chordRoot: -1, chordMask: 0, loopState: 0, loopPos: 0, drumStep: -1, bpmLock: false, scope: null };
 const userTables = new Array(16).fill(null);
+let layerVals = defaultPatch(), layerName = 'Init (default)', layerLbl = null; // layer B's patch (only its sound parameters are used)
 let previewBank = null;
-let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v4_input.js), created before boot
+let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v5_input.js), created before boot
 
 function post(msg, transfer) { if (node) node.port.postMessage(msg, transfer || []); }
 
@@ -71,6 +72,13 @@ function set(i, v, opt = {}) {
 }
 function refresh(i) { for (const f of widgets[i]) f(); }
 function refreshAll() { for (let i = 0; i < PARAM_COUNT; i++) refresh(i); drawVisualsSoon(); }
+/** Layer B patch: loads `arr` (clamped, NaN-safe) or resets to Init when null. */
+function setLayer(arr, name) {
+  layerVals = arr ? Float32Array.from({ length: PARAM_COUNT }, (_, i) => { const x = +arr[i]; return clampParam(i, Number.isFinite(x) ? x : PARAMS[i].def); }) : defaultPatch();
+  layerName = name || 'Init (default)';
+  post({ type: 'layer', v: arr ? Array.from(layerVals) : null });
+  if (layerLbl) layerLbl.textContent = `Layer B patch: ${layerName}`;
+}
 function loadVals(arr, { sound = false, snap = false } = {}) {
   for (let i = 0; i < PARAM_COUNT; i++) vals[i] = clampParam(i, arr[i]);
   post({ type: 'patch', v: Array.from(vals), snap });
@@ -280,11 +288,40 @@ function buildTabs() {
     panel('Humanize', row(knobs(['HUM_TIME', 'HUM_VEL', 'HUM_GATE']))),
     panel('Split / key', row(toggle('SPLIT_ON', 'Lead split'), knobs(['SPLIT_KEY', 'SPLIT_OCT']), select('KEY_ROOT', 'Key'), select('KEY_SCALE', 'Scale'), knob('TRANSPOSE'))),
   ];
+  tabs.Layer = layerPanels();
   tabs.Drums = [drumPanel(), looperPanel()];
   tabs.Tools = [toolsPanel()];
   tabs.Input = [input.panel()];
   return tabs;
 }
+function layerPanels() {
+  const lbl = (t, dim = false) => el('div', { class: 'val', style: `color:var(${dim ? '--dim' : '--txt'});font-size:11px`, text: t });
+  const [mixR, mixOut] = hslider('LAYER_MIX');
+  const top = panel('Layer - two synths on one keyboard',
+    row(toggle('LAYER_ON', 'Layer B'), el('div', { class: 'fld', style: 'flex:1;min-width:260px' }, 'A  <--  crossfade (equal power)  -->  B', el('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:center' }, mixR, mixOut)), toggle('LAYER_VEL', 'Velocity crossfade')),
+    lbl('Layer A is the main patch (edit it on the Sound / Mod tabs). Layer B has its own oscillators, filter, envelopes, LFOs and mod matrix.'),
+    lbl('Effects, drums, looper, arpeggiator / chords and all global settings come from the main patch and apply to both layers. Layer B plays the same notes as A (polyphony is unchanged), at roughly twice the CPU per note.', true),
+    lbl('Velocity crossfade: soft playing = layer A, hard playing = layer B; the slider becomes the crossover velocity. Tip: use MIDI learn on the crossfade slider to morph between the two sounds live.', true));
+  const cats = ['All', ...new Set(PRESETS.map((p) => p.c))];
+  const catSel = el('select', { 'aria-label': 'Layer B category' }, cats.map((c) => el('option', { value: c, text: c })));
+  const preSel = el('select', { 'aria-label': 'Layer B preset', style: 'min-width:240px' });
+  let filt = [];
+  const fill = () => {
+    const c = catSel.value; filt = []; preSel.textContent = '';
+    preSel.append(el('option', { value: '-1', text: 'Choose a preset...' }));
+    allPresets().forEach((p, idx) => { if (c === 'All' || p.c === c) { filt.push(idx); preSel.append(el('option', { value: String(idx), text: p.n })); } });
+    preSel.value = '-1';
+  };
+  catSel.addEventListener('change', fill); fill(); layerFill = fill; // refreshed when presets are added
+  preSel.addEventListener('change', () => { const idx = +preSel.value, p = allPresets()[idx]; if (p) setLayer(p.v, p.n); });
+  layerLbl = el('div', { class: 'val', style: 'color:var(--acc2);font-size:12px', text: `Layer B patch: ${layerName}` });
+  const copy = el('button', { type: 'button', text: 'Copy main -> B', title: 'Load the current main patch into layer B (then change layer A on the Sound page to build a stack)', onclick: () => setLayer(vals, 'copy of the main patch') });
+  const init = el('button', { type: 'button', text: 'Init B', onclick: () => setLayer(null) });
+  const patch = panel('Layer B - patch', row(el('label', { class: 'fld' }, 'Category', catSel), el('label', { class: 'fld' }, 'Preset', preSel), copy, init), layerLbl,
+    lbl('Save (with Layer B on) stores layer B inside the preset, so the whole stack recalls from Load or the preset browser.', true));
+  return [top, patch];
+}
+let layerFill = null; // re-populates layer B's preset menu
 let chordInfo = null, stepBtns = [], loopBtns = {}, loopBar = null, loopLbl = null;
 
 function drumPanel() {
@@ -379,7 +416,10 @@ function mergePreset(pv, cat) {
 function loadPreset(idx) {
   const all = allPresets(); if (idx < 0 || idx >= all.length) return;
   const p = all[idx];
-  loadVals(mergePreset(p.v, p.c), { sound: true });
+  const merged = mergePreset(p.v, p.c);
+  // a layered preset restores layer B's patch and the layer switches (session params, so mergePreset kept the old ones)
+  if (p.l) { setLayer(p.l, `${p.n} (from preset)`); for (const k of ['LAYER_ON', 'LAYER_MIX', 'LAYER_VEL']) merged[P[k]] = p.v[P[k]]; }
+  loadVals(merged, { sound: true });
   curPreset = idx; markPreset(); commitHistory();
 }
 function stepPreset(d) {
@@ -407,26 +447,29 @@ function randomize() {
   loadVals(v, { sound: true }); curPreset = -1; markPreset(); commitHistory();
 }
 function sanitizeName(s) { const t = [...String(s)].filter((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127).slice(0, 48).join('').trim(); return t || 'Untitled'; }
-function presetToText(name, cat, v) {
+function presetToText(name, cat, v, layer) {
   let s = `# ${APP_ID} preset\nname=${sanitizeName(name)}\ncategory=${sanitizeName(cat)}\n`;
   for (let i = 0; i < PARAM_COUNT; i++) s += `${PARAMS[i].k}=${v[i]}\n`;
+  if (layer) { s += '[layer]\n'; for (let i = 0; i < PARAM_COUNT; i++) s += `${PARAMS[i].k}=${layer[i]}\n`; } // layered stack: layer B's whole patch
   return s;
 }
 function parsePresetText(text, fallback) { // defensive: size/line limits, unknown keys ignored, values clamped
   if (text.length > 200000) throw new Error('preset file too large');
   const v = defaultPatch(); let name = fallback, cat = 'User', seen = 0, inLayer = false;
+  const lv = defaultPatch(); let lseen = 0;
   const lines = text.split(/\r?\n/);
   if (lines.length > 2500) throw new Error('too many lines');
   for (const raw of lines) {
     const line = raw.trim(); if (!line || line[0] === '#') continue;
     if (line === '[layer]') { inLayer = true; continue; }
-    const eq = line.indexOf('='); if (eq < 0 || inLayer) continue;
+    const eq = line.indexOf('='); if (eq < 0) continue;
     const k = line.slice(0, eq).trim(), val = line.slice(eq + 1).trim();
+    if (inLayer) { const i = indexOf(k), x = Number(val); if (i >= 0 && val !== '' && Number.isFinite(x)) { lv[i] = clampParam(i, x); lseen++; } continue; }
     if (k === 'name') name = sanitizeName(val); else if (k === 'category') cat = sanitizeName(val);
     else { const i = indexOf(k); const x = Number(val); if (i >= 0 && val !== ''  /* v2: indexOf() is own-property safe; P[k] crashed on keys like 'constructor' */ && Number.isFinite(x)) { v[i] = clampParam(i, x); seen++; } }
   }
   if (!seen) throw new Error('no recognised parameters found');
-  return { n: name, c: cat, v: Array.from(v) };
+  return lseen > 0 ? { n: name, c: cat, v: Array.from(v), l: Array.from(lv) } : { n: name, c: cat, v: Array.from(v) };
 }
 function download(name, blob) {
   const a = el('a', { href: URL.createObjectURL(blob), download: name });
@@ -435,21 +478,21 @@ function download(name, blob) {
 const fileSafe = (s) => s.replace(/[^\p{L}\p{N} ._-]/gu, '').trim().replace(/\s+/g, '_') || 'preset';
 function savePresetFile() {
   const p = allPresets()[curPreset], name = p ? p.n : 'Custom';
-  download(`${fileSafe(name)}.scpreset`, new Blob([presetToText(name, p ? p.c : 'User', vals)], { type: 'text/plain' }));
+  download(`${fileSafe(name)}.scpreset`, new Blob([presetToText(name, p ? p.c : 'User', vals, vals[P.LAYER_ON] >= 0.5 ? layerVals : null)], { type: 'text/plain' }));
 }
 function saveUserPreset() {
   const name = (prompt('Preset name', 'My preset') || '').trim(); if (!name) return;
-  userPresets.push({ n: sanitizeName(name), c: 'User', v: Array.from(vals) });
+  userPresets.push(vals[P.LAYER_ON] >= 0.5 ? { n: sanitizeName(name), c: 'User', v: Array.from(vals), l: Array.from(layerVals) } : { n: sanitizeName(name), c: 'User', v: Array.from(vals) }); // with layering on, the preset carries layer B too
   persistUser(); rebuildBrowser(); toast('Saved to this browser (category User)');
 }
-function persistUser() { if (!store.set(STORE + '_user', JSON.stringify(userPresets.map((p) => ({ n: p.n, c: p.c, v: p.v }))))) toast('Could not store presets in this browser', true); }
+function persistUser() { if (!store.set(STORE + '_user', JSON.stringify(userPresets.map((p) => ({ n: p.n, c: p.c, v: p.v, l: p.l }))))) toast('Could not store presets in this browser', true); }
 function loadUserPresets() {
   try {
     const a = JSON.parse(getCompat('user') || '[]');
-    if (Array.isArray(a)) userPresets = a.filter((p) => p && typeof p.n === 'string' && Array.isArray(p.v) && p.v.length === PARAM_COUNT).slice(0, 500).map((p) => ({ n: sanitizeName(p.n), c: 'User', v: p.v.map((x, i) => clampParam(i, +x)) }));
+    if (Array.isArray(a)) userPresets = a.filter((p) => p && typeof p.n === 'string' && Array.isArray(p.v) && p.v.length === PARAM_COUNT).slice(0, 500).map((p) => { const o = { n: sanitizeName(p.n), c: 'User', v: p.v.map((x, i) => clampParam(i, +x)) }; if (Array.isArray(p.l) && p.l.length === PARAM_COUNT) o.l = p.l.map((x, i) => clampParam(i, +x)); return o; });
   } catch { userPresets = []; }
 }
-function rebuildBrowser() { const r = $('#presets'); r.textContent = ''; buildPresetBrowser(); markPreset(); }
+function rebuildBrowser() { const r = $('#presets'); r.textContent = ''; buildPresetBrowser(); markPreset(); if (layerFill) layerFill(); }
 async function importPresetFile(f) {
   try {
     if (f.size > 200000) throw new Error('preset file too large');
@@ -644,15 +687,15 @@ async function start() {
     setMsg('Starting audio...');
     ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     await ctx.resume();
-    await ctx.audioWorklet.addModule(`./saviorsynth_web_v4_worklet.js?v=${APP_VERSION}`);
-    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v4', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    await ctx.audioWorklet.addModule(`./saviorsynth_web_v5_worklet.js?v=${APP_VERSION}`);
+    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v5', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     const readyP = new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('engine start timed out')), 30000); node.port.onmessage = (e) => { const m = e.data; if (m.type === 'ready') { clearTimeout(t); res(); } else if (m.type === 'error') { clearTimeout(t); rej(new Error(m.message)); } }; });
     setMsg('Building wavetables...');
     // The bank is built once in a worker (UI and audio threads stay free); if workers are unavailable the worklet and the page build their own.
     let tables = null;
     try {
       tables = await new Promise((res, rej) => {
-        const w = new Worker(`./saviorsynth_web_v4_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
+        const w = new Worker(`./saviorsynth_web_v5_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
         w.onmessage = (e) => { clearTimeout(t); w.terminate(); if (e.data.type === 'bank') { previewBank = { mips: 1, tables: e.data.preview }; res(e.data.tables); } else rej(new Error(e.data.message)); };
         w.onerror = (e) => { clearTimeout(t); rej(new Error(e.message || 'wavetable worker failed')); };
         w.postMessage({ type: 'gen' });
@@ -668,7 +711,7 @@ async function start() {
     buildApp();
     input.autoStart(); // reconnects MIDI silently when permission was granted before
     idb.all().then((o) => { let n = 0; for (const [k, d] of Object.entries(o || {})) { const slot = +k; if (slot >= 0 && slot < 16 && d instanceof Float32Array && d.length === 32 * 10 * 2048) { userTables[slot] = d; post({ type: 'usertable', slot, data: d.slice() }); n++; } } if (n) { drawVisualsSoon(); toast(`Restored ${n} imported wavetable${n === 1 ? '' : 's'}`); } });
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v4_sw.js`).catch((e) => console.warn('service worker not registered', e));
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v5_sw.js`).catch((e) => console.warn('service worker not registered', e));
     ready = true;
     $('#start').hidden = true; $('#app').hidden = false;
     document.querySelectorAll('[data-ver]').forEach((e) => { e.textContent = `web ${VERSION}`; });
@@ -691,4 +734,4 @@ function onNodeMsg(e) {
   }
 }
 $('#startBtn').addEventListener('click', start);
-window.__saviorsynth = { input, vals, set, loadPreset, idx: indexOf, userTableCount: () => userTables.filter(Boolean).length, get status() { return status; }, noteOn, noteOff, get ready() { return ready; } }; // handle for automated tests
+window.__saviorsynth = { input, setLayer, savePresetFile, get layerName() { return layerName; }, get layerVals() { return layerVals; }, vals, set, loadPreset, idx: indexOf, userTableCount: () => userTables.filter(Boolean).length, get status() { return status; }, noteOn, noteOff, get ready() { return ready; } }; // handle for automated tests

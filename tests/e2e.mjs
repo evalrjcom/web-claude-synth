@@ -81,6 +81,28 @@ try {
   await page.keyboard.press('Escape'); await page.waitForTimeout(200);
   await page.evaluate('window.__fakeMidi.unplug()'); await page.waitForTimeout(150);
   check('unplugged device disappears', (await page.locator('label:has-text("Test Keys")').count()) === 0);
+
+  // ---- layer B ----
+  await page.keyboard.press('Escape'); await page.click('#tabs button:text-is("Layer")');
+  await page.evaluate('window.__saviorsynth.set(window.__saviorsynth.idx("LAYER_ON"), 1)');
+  await page.selectOption('select[aria-label="Layer B category"]', { label: 'Keys' }).catch(() => {});
+  const opts = await page.locator('select[aria-label="Layer B preset"] option').allTextContents();
+  await page.selectOption('select[aria-label="Layer B preset"]', { index: Math.min(2, opts.length - 1) });
+  check('layer B patch name is shown', /Layer B patch: (?!Init)/.test(await page.innerText('text=Layer B patch:')));
+  await page.evaluate('window.__saviorsynth.noteOn(60,110)'); await page.waitForTimeout(600);
+  const lv = await page.evaluate('({a: window.__saviorsynth.status.voices, b: window.__saviorsynth.status.layerVoices})');
+  check('layer B voices play with layer A', lv.a >= 1 && lv.b >= 1, JSON.stringify(lv));
+  await page.evaluate('window.__saviorsynth.noteOff(60)'); await page.keyboard.press('Escape'); await page.waitForTimeout(1500);
+  check('layer B voices end with the keys', (await page.evaluate('window.__saviorsynth.status.layerVoices')) === 0);
+  const [dlL] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }), page.evaluate("window.__saviorsynth.savePresetFile()")]);
+  await dlL.saveAs('/tmp/layered.scpreset'); const txt = fs.readFileSync('/tmp/layered.scpreset', 'utf8');
+  check('layered preset file stores a [layer] section', txt.includes('\n[layer]\n'));
+  fs.writeFileSync('/tmp/hostile_layer.scpreset', 'name=H\nMASTER=0.5\n[layer]\nNOPE=1\nF_CUT=inf\nconstructor=3\nA_LEVEL=99\n');
+  await page.click('#tabs button:text-is("Tools")'); await page.setInputFiles('input[accept=".scpreset,.txt,text/plain"]', '/tmp/hostile_layer.scpreset'); await page.waitForTimeout(300);
+  check('hostile layer section is clamped, junk ignored', (await page.innerText('#pname')) === 'H' && (await page.evaluate('window.__saviorsynth.layerName')) === 'H (from preset)' && (await page.evaluate('window.__saviorsynth.layerVals[window.__saviorsynth.idx("A_LEVEL")]')) <= 1);
+  await page.setInputFiles('input[accept=".scpreset,.txt,text/plain"]', '/tmp/layered.scpreset'); await page.waitForTimeout(300);
+  check('layered preset file restores layer B', /from preset/.test(await page.evaluate('window.__saviorsynth.layerName')));
+  await page.evaluate('window.__saviorsynth.set(window.__saviorsynth.idx("LAYER_ON"), 0)');
   await page.click('#tabs button:text-is("Tools")');
   fs.writeFileSync('/tmp/fuzz.scpreset', 'name=Fuzz\nconstructor=1\n__proto__=2\ntoString=3\nMASTER=0.5\n');
   await page.setInputFiles('input[accept=".scpreset,.txt,text/plain"]', '/tmp/fuzz.scpreset'); await page.waitForTimeout(300);

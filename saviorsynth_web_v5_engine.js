@@ -1,14 +1,14 @@
-// saviorsynth_web_v4_engine.js -- real-time synthesis engine (port of engine.rs).
+// saviorsynth_web_v5_engine.js -- real-time synthesis engine (port of engine.rs).
 // 16-voice polyphony, two wavetable oscillators with unison + warp + FM/feedback, sub + noise + texture, SVF / ladder
 // filters, 3 envelopes, 4 LFOs, 8-slot mod matrix, chord / arp stage, FX chain, drum machine and looper.
 // Pure JS with no DOM / Web Audio dependency: runs inside the AudioWorklet and in Node (headless self-test).
-import { P, PARAMS, PARAM_COUNT, OSC, ENV, LFO, MODS, MD, SYNC_BEATS, clampParam, isDiscrete, defaultPatch } from './saviorsynth_web_v4_params.js';
-import { WaveBank, N_FRAMES, N_TABLES, N_USER, N_MIPS, TABLE_SIZE } from './saviorsynth_web_v4_wavetable.js';
-import { flush, tanhFast, xorshift, polyblep, noteToHz, Svf, SvfCoef, Dec2, F_LOW, F_HIGH, F_BAND, F_NOTCH } from './saviorsynth_web_v4_dsp.js';
-import { Fx } from './saviorsynth_web_v4_fx.js';
-import { Drums } from './saviorsynth_web_v4_drums.js';
-import { Looper, LState } from './saviorsynth_web_v4_looper.js';
-import { Performer } from './saviorsynth_web_v4_perform.js';
+import { P, PARAMS, PARAM_COUNT, OSC, ENV, LFO, MODS, MD, SYNC_BEATS, clampParam, isDiscrete, defaultPatch } from './saviorsynth_web_v5_params.js';
+import { WaveBank, N_FRAMES, N_TABLES, N_USER, N_MIPS, TABLE_SIZE } from './saviorsynth_web_v5_wavetable.js';
+import { flush, tanhFast, xorshift, polyblep, noteToHz, Svf, SvfCoef, Dec2, F_LOW, F_HIGH, F_BAND, F_NOTCH } from './saviorsynth_web_v5_dsp.js';
+import { Fx } from './saviorsynth_web_v5_fx.js';
+import { Drums } from './saviorsynth_web_v5_drums.js';
+import { Looper, LState } from './saviorsynth_web_v5_looper.js';
+import { Performer } from './saviorsynth_web_v5_perform.js';
 
 export const BLOCK = 16;
 export const MAX_VOICES = 16;
@@ -407,6 +407,10 @@ export class Engine {
     this.target = defaultPatch(); this.snap = Float32Array.from(this.target);
     this.nmap = new Uint8Array(128).fill(NM_NONE); this.nzone = new Uint8Array(128);
     this.voices = Array.from({ length: MAX_VOICES }, (_, i) => new Voice(Math.imul(0x9E3779B9, i + 1)));
+    // layer B (port of engine.rs v18): voice i of B mirrors voice i of A (same note / gate / age) but renders with its own patch
+    this.voicesB = Array.from({ length: MAX_VOICES }, (_, i) => { const v = new Voice(Math.imul(0x85EBCA6B, i + 7)); v.age = -1; return v; });
+    this.targetB = defaultPatch(); this.snapB = Float32Array.from(this.targetB); this.globLfoB = new Float64Array(4);
+    this.ecoefB = [new EnvCoef(), new EnvCoef(), new EnvCoef()];
     this.fx = new Fx(sr);
     this.globLfo = new Float64Array(4);
     this.stack = [];
@@ -421,6 +425,7 @@ export class Engine {
     this.ecoef = [new EnvCoef(), new EnvCoef(), new EnvCoef()];
     this.rawScratch = new Float64Array(MAX_UNI);
     this.recSink = null; // optional (l, r) callback for the WAV recorder
+    this._ctxB = null; // built lazily (shares tableRef / scratch with the main block context)
     this._ctx = { tableRef: (wt, f, m, run, w) => this.tableRef(wt, f, m, run, w), rawScratch: this.rawScratch }; // per-block context handed to voices
   }
 
@@ -432,7 +437,11 @@ export class Engine {
   }
   loadPatch(vals) { for (let i = 0; i < Math.min(vals.length, PARAM_COUNT); i++) this.setParam(i, vals[i]); }
   /** Jump straight to a patch with no smoothing (used by offline renders). */
-  snapNow() { this.snap.set(this.target); }
+  snapNow() { this.snap.set(this.target); this.snapB.set(this.targetB); }
+  /** Layer B patch (all 231 values; only its sound parameters are used). */
+  loadLayer(vals) { const t = this.targetB; for (let i = 0; i < PARAM_COUNT; i++) { const x = +vals[i]; t[i] = clampParam(i, Number.isFinite(x) ? x : PARAMS[i].def); } }
+  resetLayer() { this.targetB.set(defaultPatch()); }
+  layerActive() { let n = 0; for (const v of this.voicesB) if (v.active) n++; return n; }
   push(ev) { if (this.events.length < 4096) this.events.push(ev); else this.dropped = true; }
   noteOn(n, v) { if (n >= 0 && n < 128) this.push({ k: EV.NoteOn, n, v: clamp(v | 0, 1, 127) }); }
   noteOff(n) { if (n >= 0 && n < 128) this.push({ k: EV.NoteOff, n }); }
@@ -571,11 +580,38 @@ export class Engine {
     }
   }
 
+  /** Keeps layer B's voices mirroring layer A's lifecycle, sets the equal-power crossfade gains and refreshes B's patch (engine.rs sync_layer). */
+  syncLayer() {
+    const s = this.snap, A = this.voices, B = this.voicesB;
+    if (s[P.LAYER_ON] < 0.5) { for (let i = 0; i < MAX_VOICES; i++) { A[i].gmul = 1; B[i].active = false; B[i].gate = false; B[i].age = -1; } return; }
+    const sb = this.snapB, tb = this.targetB;
+    for (let i = 0; i < PARAM_COUNT; i++) { const r = tb[i]; if (isDiscrete(i)) sb[i] = r; else sb[i] += (r - sb[i]) * SMOOTH; }
+    const mix = Math.min(1, Math.max(0, s[P.LAYER_MIX])), velx = s[P.LAYER_VEL] >= 0.5;
+    for (let i = 0; i < MAX_VOICES; i++) {
+      const a = A[i], b = B[i];
+      // slider: one position for all notes; velocity mode: the mix is the crossover velocity, soft = A, hard = B
+      const p = velx ? Math.min(1, Math.max(0, (a.vel - mix) * 2 + 0.5)) : mix;
+      const ga = Math.cos(p * PI / 2), gb = Math.sin(p * PI / 2);
+      a.gmul = ga; b.gmul = gb;
+      if (a.active) {
+        if (b.age !== a.age) { // a B voice that already finished its own envelope is not restarted while A is still held
+          const fresh = a.t_since === 0;
+          if (gb > 1e-3 && (a.gate || fresh)) {
+            b.start(a.note, Math.round(a.vel * 127), a.pitch, sb, a.age);
+            b.lead = a.lead;
+            if (!a.gate) b.release();
+          }
+        } else if (!a.gate && b.gate) b.release();
+      } else if (b.active && b.gate) b.release(); // A finished: B must not outlive its key
+    }
+  }
+
   renderBlock() {
     const s = this.snap, tg = this.target;
     for (let i = 0; i < PARAM_COUNT; i++) { const r = tg[i]; if (isDiscrete(i)) s[i] = r; else s[i] += (r - s[i]) * SMOOTH; }
     this.drainEvents();
     this.runPerformance();
+    this.syncLayer();
     const invSr = this.invSr, bpm = s[P.BPM];
     const targetBend = this.bend * s[P.BEND];
     this.bendS += (targetBend - this.bendS) * 0.3;
@@ -589,11 +625,23 @@ export class Engine {
     ctx.glideK = g <= 0.0015 ? 1 : 1 - Math.exp(-(BLOCK * invSr) / (g * 0.25));
     const bl = this.bl, br = this.br; bl.fill(0); br.fill(0);
     let nact = 0;
+    if (s[P.LAYER_ON] >= 0.5 && this.voicesB.some((v) => v.active)) {
+      // layer B renders with its own patch (envelopes, LFOs, glide, modulation); effects stay the main patch's
+      const sb = this.snapB, gl = this.globLfoB;
+      for (let i = 0; i < 4; i++) { const p = gl[i] + lfoRate(sb, i, bpm) * BLOCK * invSr; gl[i] = p - Math.floor(p); }
+      for (let e = 0; e < 3; e++) this.ecoefB[e].set(sb, ENV[e], this.sr);
+      const gB = sb[P.GLIDE];
+      const cb = this._ctxB || (this._ctxB = { tableRef: ctx.tableRef, rawScratch: ctx.rawScratch });
+      cb.snap = sb; cb.sr = this.sr; cb.invSr = invSr; cb.bpm = bpm; cb.globLfo = gl; cb.ecoef = this.ecoefB;
+      cb.bend = this.bendS; cb.modwheel = this.modwheel;
+      cb.glideK = gB <= 0.0015 ? 1 : 1 - Math.exp(-(BLOCK * invSr) / (gB * 0.25));
+      for (const v of this.voicesB) if (v.active) v.render(cb, bl, br);
+    }
     for (const v of this.voices) if (v.active) { v.render(ctx, bl, br); nact++; }
     // safety net: never let a NaN/inf reach the FX state or the speakers
     let bad = false;
     for (let i = 0; i < BLOCK; i++) if (!Number.isFinite(bl[i]) || !Number.isFinite(br[i])) { bad = true; break; }
-    if (bad) { for (const v of this.voices) v.active = false; bl.fill(0); br.fill(0); }
+    if (bad) { for (const v of this.voices) v.active = false; for (const v of this.voicesB) v.active = false; bl.fill(0); br.fill(0); }
     this.voicesActive = nact;
     this.loopState = this.looper.uiState();
     this.bpmLock = this.looper.state !== LState.Empty; // tempo is frozen while any loop content exists
@@ -632,7 +680,7 @@ export class Engine {
   }
   status() {
     return {
-      peakL: this.pkL, peakR: this.pkR, voices: this.voicesActive, chordRoot: this.chordRoot, chordMask: this.chordMask,
+      peakL: this.pkL, peakR: this.pkR, voices: this.voicesActive, layerVoices: this.layerActive(), chordRoot: this.chordRoot, chordMask: this.chordMask,
       loopState: this.loopState, loopPos: this.loopPos, drumStep: this.drumStep, bpmLock: this.bpmLock,
     };
   }

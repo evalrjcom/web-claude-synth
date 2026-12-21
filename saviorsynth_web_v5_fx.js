@@ -1,6 +1,6 @@
-// saviorsynth_web_v4_fx.js -- master FX chain (port of fx.rs): distortion -> chorus -> ping-pong delay -> reverb -> DC blocker.
-import { P, SYNC_BEATS } from './saviorsynth_web_v4_params.js';
-import { flush, tanhFast, Over4 } from './saviorsynth_web_v4_dsp.js';
+// saviorsynth_web_v5_fx.js -- master FX chain (port of fx.rs): distortion -> chorus -> ping-pong delay -> reverb -> DC blocker.
+import { P, SYNC_BEATS } from './saviorsynth_web_v5_params.js';
+import { flush, tanhFast, Over4 } from './saviorsynth_web_v5_dsp.js';
 
 class Comb {
   constructor(n) { this.buf = new Float32Array(Math.max(1, n)); this.pos = 0; this.store = 0; }

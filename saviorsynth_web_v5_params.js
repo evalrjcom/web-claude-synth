@@ -1,10 +1,10 @@
-// saviorsynth_web_v4_params.js -- parameter model (port of params.rs): index constants, clamp / normalise / format helpers.
-// The raw table lives in saviorsynth_web_v4_paramdata.js (generated from the Rust source).
-import { PARAMDATA } from './saviorsynth_web_v4_paramdata.js';
+// saviorsynth_web_v5_params.js -- parameter model (port of params.rs): index constants, clamp / normalise / format helpers.
+// The raw table lives in saviorsynth_web_v5_paramdata.js (generated from the Rust source).
+import { PARAMDATA } from './saviorsynth_web_v5_paramdata.js';
 
-export const VERSION = 'v4';
-export const APP_ID = 'saviorsynth_web_v4';
-export const APP_VERSION = '1.3.0';
+export const VERSION = 'v5';
+export const APP_ID = 'saviorsynth_web_v5';
+export const APP_VERSION = '1.4.0';
 
 export const PARAMS = PARAMDATA;
 export const PARAM_COUNT = PARAMS.length;
