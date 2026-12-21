@@ -1,9 +1,9 @@
 // Fuzz test: random (and hostile) notes, params, layer patches, split routing, sustain, panic and loop/drum events.
 // Fails on a thrown exception, any non-finite / absurdly loud sample, or voices that never die after a panic.
 // usage: node tools/fuzz_test.mjs [iterations=40] [seed=1]
-import { WaveBank } from '../saviorsynth_web_v9_wavetable.js';
-import { Engine, EV } from '../saviorsynth_web_v9_engine.js';
-import { PARAM_COUNT } from '../saviorsynth_web_v9_params.js';
+import { WaveBank } from '../saviorsynth_web_v10_wavetable.js';
+import { Engine, EV } from '../saviorsynth_web_v10_engine.js';
+import { PARAM_COUNT } from '../saviorsynth_web_v10_params.js';
 const ITER = +(process.argv[2] || 40), SEED0 = +(process.argv[3] || 1);
 const bank = WaveBank.generate();
 let fails = 0;

@@ -1,6 +1,6 @@
-// saviorsynth_web_v9_wtworker.js - builds the wavetable bank off the main thread and off the audio thread (once per page load).
+// saviorsynth_web_v10_wtworker.js - builds the wavetable bank off the main thread and off the audio thread (once per page load).
 // Replies with the full mip chain for the audio engine and a compact mip-0 copy (frames only) for the UI previews, both transferable.
-import { WaveBank, N_MIPS, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v9_wavetable.js';
+import { WaveBank, N_MIPS, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v10_wavetable.js';
 
 self.onmessage = (e) => {
   if (!e.data || e.data.type !== 'gen') return;

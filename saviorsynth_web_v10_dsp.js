@@ -1,4 +1,4 @@
-// saviorsynth_web_v9_dsp.js -- shared DSP primitives (ports of oversample.rs + helpers of engine.rs / fx.rs).
+// saviorsynth_web_v10_dsp.js -- shared DSP primitives (ports of oversample.rs + helpers of engine.rs / fx.rs).
 
 export const flush = (x) => (Math.abs(x) < 1e-18 ? 0 : x);
 export const tanhFast = (x) => { x = x < -3 ? -3 : x > 3 ? 3 : x; return x * (27 + x * x) / (27 + 9 * x * x); };

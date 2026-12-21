@@ -84,7 +84,7 @@ try {
 
   // ---- loudness matching + Random / Mutate ----
   const sv0 = 'window.__saviorsynth';
-  const LD = await import('../saviorsynth_web_v9_loudnessdata.js'), PR = await import('../saviorsynth_web_v9_presets.js');
+  const LD = await import('../saviorsynth_web_v10_loudnessdata.js'), PR = await import('../saviorsynth_web_v10_presets.js');
   const iRiser = PR.PRESETS.findIndex((p) => p.n === 'Noise Riser'), iLoud = LD.LOUD_TRIM_DB.indexOf(Math.min(...LD.LOUD_TRIM_DB));
   await page.evaluate(`${sv0}.loadPreset(${iRiser})`); await page.waitForTimeout(300);
   check('level match: factory preset uses the table trim', Math.abs((await page.evaluate(`${sv0}.level.db`)) - LD.LOUD_TRIM_DB[iRiser]) < 0.01, String(LD.LOUD_TRIM_DB[iRiser]));
@@ -142,6 +142,16 @@ try {
   check('hostile layer section is clamped, junk ignored', (await page.innerText('#pname')) === 'H' && (await page.evaluate('window.__saviorsynth.layerName')) === 'H (from preset)' && (await page.evaluate('window.__saviorsynth.layerVals[window.__saviorsynth.idx("A_LEVEL")]')) <= 1);
   await page.setInputFiles('input[accept=".scpreset,.txt,text/plain"]', '/tmp/layered.scpreset'); await page.waitForTimeout(300);
   check('layered preset file restores layer B', /from preset/.test(await page.evaluate('window.__saviorsynth.layerName')));
+  // swap A <-> B exchanges the two instruments (and swapping twice restores them)
+  await page.click('#tabs button:text-is("Layer")');
+  const sw0 = await page.evaluate(`({a:Array.from(${sv0}.vals), b:Array.from(${sv0}.layerVals)})`);
+  await page.click('button:text-is("Swap A <-> B")'); await page.waitForTimeout(200);
+  const sw1 = await page.evaluate(`({a:Array.from(${sv0}.vals), b:Array.from(${sv0}.layerVals)})`);
+  const ik = await page.evaluate(`${sv0}.idx("F_CUT")`);
+  check('swap A<->B exchanges the sounds', sw1.a[ik] === sw0.b[ik] && sw1.b[ik] === sw0.a[ik] && sw0.a[ik] !== sw0.b[ik], `${sw0.a[ik]} / ${sw0.b[ik]}`);
+  await page.click('button:text-is("Swap A <-> B")'); await page.waitForTimeout(200);
+  const sw2 = await page.evaluate(`({a:Array.from(${sv0}.vals), b:Array.from(${sv0}.layerVals)})`);
+  check('swapping twice restores both', sw2.a[ik] === sw0.a[ik] && sw2.b[ik] === sw0.b[ik]);
   // split routing: lead zone -> layer B only, lower zone -> layer A only
   const sv = 'window.__saviorsynth';
   await page.evaluate(`${sv}.set(${sv}.idx("SPLIT_ON"),1); ${sv}.set(${sv}.idx("SPLIT_KEY"),60); ${sv}.set(${sv}.idx("LAYER_MIX"),0.5); ${sv}.route.low=1; ${sv}.route.lead=2; ${sv}.sendRoute(); ${sv}.noteOn(48,100)`); await page.waitForTimeout(500);

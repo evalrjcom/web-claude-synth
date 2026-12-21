@@ -1,12 +1,12 @@
-// Generates saviorsynth_web_v9_loudnessdata.js: the per-preset loudness trim (dB) that makes every factory preset equally loud.
+// Generates saviorsynth_web_v10_loudnessdata.js: the per-preset loudness trim (dB) that makes every factory preset equally loud.
 // usage: node tools/make_loudness.mjs            (about 2 minutes)
 import fs from 'node:fs';
-import { WaveBank } from '../saviorsynth_web_v9_wavetable.js';
-import { Engine } from '../saviorsynth_web_v9_engine.js';
-import { PRESETS } from '../saviorsynth_web_v9_presets.js';
-import { VERSION } from '../saviorsynth_web_v9_params.js';
-import { measureNow, trimDbFor } from '../saviorsynth_web_v9_loudness.js';
-import { PARAM_COUNT, clampParam } from '../saviorsynth_web_v9_params.js';
+import { WaveBank } from '../saviorsynth_web_v10_wavetable.js';
+import { Engine } from '../saviorsynth_web_v10_engine.js';
+import { PRESETS } from '../saviorsynth_web_v10_presets.js';
+import { VERSION } from '../saviorsynth_web_v10_params.js';
+import { measureNow, trimDbFor } from '../saviorsynth_web_v10_loudness.js';
+import { PARAM_COUNT, clampParam } from '../saviorsynth_web_v10_params.js';
 const SR = 48000, bank = WaveBank.generate();
 const m = PRESETS.map((p, i) => { const r = measureNow(Engine, bank, SR, Float32Array.from({ length: PARAM_COUNT }, (_, k) => clampParam(k, p.v[k])), null); if (i % 50 === 0) console.error(`measured ${i}/${PRESETS.length}`); return r; });
 const fin = m.map((r) => r.lufs).filter((x) => Number.isFinite(x) && x > -70).sort((a, b) => a - b);

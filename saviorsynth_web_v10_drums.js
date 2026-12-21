@@ -1,7 +1,7 @@
-// saviorsynth_web_v9_drums.js -- built-in drum machine (port of drums.rs): 8 synthesised voices, 9 kits, 16-step sequencer.
-import { P } from './saviorsynth_web_v9_params.js';
-import { KITS, KIT_NAMES, PATTERNS } from './saviorsynth_web_v9_drumdata.js';
-import { fract, polyblep } from './saviorsynth_web_v9_dsp.js';
+// saviorsynth_web_v10_drums.js -- built-in drum machine (port of drums.rs): 8 synthesised voices, 9 kits, 16-step sequencer.
+import { P } from './saviorsynth_web_v10_params.js';
+import { KITS, KIT_NAMES, PATTERNS } from './saviorsynth_web_v10_drumdata.js';
+import { fract, polyblep } from './saviorsynth_web_v10_dsp.js';
 
 export { KIT_NAMES, PATTERNS };
 export const TRACKS = 8;

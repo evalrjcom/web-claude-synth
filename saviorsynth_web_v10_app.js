@@ -1,15 +1,15 @@
-// saviorsynth_web_v9_app.js - UI + audio glue for saviorsynth web v9 (main thread).
+// saviorsynth_web_v10_app.js - UI + audio glue for saviorsynth web v10 (main thread).
 import {
   PARAMS, PARAM_COUNT, P, indexOf, APP_ID, VERSION, APP_VERSION, clampParam, toNorm, fromNorm, formatParam, defaultPatch,
   isGlobal, isSound, isSession, isPerf, carriesPerf, isDiscrete,
-} from './saviorsynth_web_v9_params.js';
-import { PRESETS } from './saviorsynth_web_v9_presets.js';
-import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v9_wavetable.js';
-import { chordName } from './saviorsynth_web_v9_perform.js';
-import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v9_drums.js';
-import { createInput } from './saviorsynth_web_v9_input.js';
-import { LOUD_TARGET, LOUD_TRIM_DB } from './saviorsynth_web_v9_loudnessdata.js';
-import { trimDbFor } from './saviorsynth_web_v9_loudness.js';
+} from './saviorsynth_web_v10_params.js';
+import { PRESETS } from './saviorsynth_web_v10_presets.js';
+import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v10_wavetable.js';
+import { chordName } from './saviorsynth_web_v10_perform.js';
+import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v10_drums.js';
+import { createInput } from './saviorsynth_web_v10_input.js';
+import { LOUD_TARGET, LOUD_TRIM_DB } from './saviorsynth_web_v10_loudnessdata.js';
+import { trimDbFor } from './saviorsynth_web_v10_loudness.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -27,7 +27,7 @@ const store = { // localStorage that never throws (private mode, blocked storage
   set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } },
 };
 const STORE = 'saviorsynth_web'; // stable key prefix: presets/mappings must survive version bumps (legacy versioned keys are still read)
-const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v9'];
+const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v10'];
 const getCompat = (name) => { let v = store.get(`${STORE}_${name}`); for (let i = 0; v === null && i < LEGACY.length; i++) v = store.get(`${LEGACY[i]}_${name}`); return v; };
 // IndexedDB for imported wavetables (2.6 MB each); every call degrades to a no-op when storage is unavailable
 const idb = {
@@ -60,17 +60,20 @@ const userTables = new Array(16).fill(null);
 // split-zone routing (web addition; remembered in this browser): 0 = follow the crossfade, 1 = layer A only, 2 = layer B only
 const route = { low: 0, lead: 0 };
 try { const r = JSON.parse(getCompat('route') || '{}'); for (const k of ['low', 'lead']) if ([0, 1, 2].includes(r[k])) route[k] = r[k]; } catch { /* ignore a corrupt value */ }
+// "equal partners" (web addition, default on): layer B has its own effects chain and may outlive A, so swapping A and B sounds the same
+const layerFx = { on: getCompat('layerfx') !== '0' };
+const sendLayerFx = () => post({ type: 'layerfx', on: layerFx.on });
 const sendRoute = () => post({ type: 'route', low: route.low, lead: route.lead });
 // randomize settings (remembered): which layer(s) Random / Mutate act on, and how far Mutate wanders
 const rnd = { target: 'ab', amount: 0.35 };
 try { const r = JSON.parse(getCompat('rand') || '{}'); if (['a', 'b', 'ab'].includes(r.target)) rnd.target = r.target; if (Number.isFinite(r.amount)) rnd.amount = Math.min(1, Math.max(0.05, r.amount)); } catch { /* ignore a corrupt value */ }
 const saveRnd = () => store.set(`${STORE}_rand`, JSON.stringify(rnd));
 let customName = 'Custom'; // LCD name while the sound is not a stored preset (Random / Mutate)
-// loudness matching (web addition): every preset is trimmed to the same perceived level (see saviorsynth_web_v9_loudness.js)
+// loudness matching (web addition): every preset is trimmed to the same perceived level (see saviorsynth_web_v10_loudness.js)
 const level = { on: getCompat('autolevel') !== '0', db: 0, id: 0, timer: 0, measured: 0 }; // measured counts finished live measurements (tests)
 let layerVals = defaultPatch(), layerName = 'Init (default)', layerLbl = null; // layer B's patch (only its sound parameters are used)
 let previewBank = null;
-let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v9_input.js), created before boot
+let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v10_input.js), created before boot
 
 function post(msg, transfer) { if (node) node.port.postMessage(msg, transfer || []); }
 
@@ -175,6 +178,16 @@ function knob(key, label) {
   });
   widgets[i].push(upd); upd();
   return root;
+}
+/** Swaps the two instruments: layer B's sound becomes the main patch and the main patch's sound becomes layer B (play settings such as chords / arp, tempo and the split stay). */
+function swapAB() {
+  const nameA = $('#pname').textContent.replace(/( ~)+$/, ''), nameB = layerName.replace(/ \(from preset\)$/, '');
+  const nv = Float32Array.from(vals), nb = Float32Array.from(layerVals);
+  for (let i = 0; i < PARAM_COUNT; i++) if (isSound(i)) { nv[i] = layerVals[i]; nb[i] = vals[i]; }
+  loadVals(nv, { sound: true }); customName = nameB; curPreset = -1;
+  setLayer(nb, nameA);
+  markPreset(); commitHistory(); levelMatch(0);
+  toast('Swapped layers A and B');
 }
 /** Split-zone instrument chooser: Crossfade (follow the Layer tab) / Layer A only / Layer B only. Needs Layer B on. */
 function routeSelect(zone, label) {
@@ -323,9 +336,10 @@ function layerPanels() {
   const lbl = (t, dim = false) => el('div', { class: 'val', style: `color:var(${dim ? '--dim' : '--txt'});font-size:11px`, text: t });
   const [mixR, mixOut] = hslider('LAYER_MIX');
   const top = panel('Layer - two synths on one keyboard',
-    row(toggle('LAYER_ON', 'Layer B'), el('div', { class: 'fld', style: 'flex:1;min-width:260px' }, 'A  <--  crossfade (equal power)  -->  B', el('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:center' }, mixR, mixOut)), toggle('LAYER_VEL', 'Velocity crossfade')),
+    row(toggle('LAYER_ON', 'Layer B'), el('button', { type: 'button', text: 'Swap A <-> B', title: 'Exchange the two instruments', onclick: swapAB }),
+      el('button', { type: 'button', 'aria-pressed': String(layerFx.on), text: 'Own effects per layer', title: 'On: each layer uses its own reverb / delay / chorus / drive, and a layer keeps sounding after the other one ends, so A and B are interchangeable. Off: the desktop behaviour (effects of layer A for both).', onclick: (e) => { layerFx.on = !layerFx.on; e.currentTarget.setAttribute('aria-pressed', String(layerFx.on)); store.set(`${STORE}_layerfx`, layerFx.on ? '1' : '0'); sendLayerFx(); levelMatch(300); } }), el('div', { class: 'fld', style: 'flex:1;min-width:260px' }, 'A  <--  crossfade (equal power)  -->  B', el('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:center' }, mixR, mixOut)), toggle('LAYER_VEL', 'Velocity crossfade')),
     lbl('Layer A is the main patch (edit it on the Sound / Mod tabs). Layer B has its own oscillators, filter, envelopes, LFOs and mod matrix.'),
-    lbl('Effects, drums, looper, arpeggiator / chords and all global settings come from the main patch and apply to both layers. Layer B plays the same notes as A (polyphony is unchanged), at roughly twice the CPU per note.', true),
+    lbl('Each layer has its own sound AND its own effects (reverb, delay, chorus, drive), and keeps sounding after the other one ends - so lead in A + stab in B sounds the same as stab in A + lead in B. Voices / mode, chords, arpeggiator, drums, looper, tempo and master come from layer A. Layer B plays the same notes as A, at roughly twice the CPU per note.', true),
     lbl('Velocity crossfade: soft playing = layer A, hard playing = layer B; the slider becomes the crossover velocity. Tip: use MIDI learn on the crossfade slider to morph between the two sounds live.', true));
   const cats = ['All', ...new Set(PRESETS.map((p) => p.c))];
   const catSel = el('select', { 'aria-label': 'Layer B category' }, cats.map((c) => el('option', { value: c, text: c })));
@@ -794,15 +808,15 @@ async function start() {
     setMsg('Starting audio...');
     ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     await ctx.resume();
-    await ctx.audioWorklet.addModule(`./saviorsynth_web_v9_worklet.js?v=${APP_VERSION}`);
-    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v9', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    await ctx.audioWorklet.addModule(`./saviorsynth_web_v10_worklet.js?v=${APP_VERSION}`);
+    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v10', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     const readyP = new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('engine start timed out')), 30000); node.port.onmessage = (e) => { const m = e.data; if (m.type === 'ready') { clearTimeout(t); res(); } else if (m.type === 'error') { clearTimeout(t); rej(new Error(m.message)); } }; });
     setMsg('Building wavetables...');
     // The bank is built once in a worker (UI and audio threads stay free); if workers are unavailable the worklet and the page build their own.
     let tables = null;
     try {
       tables = await new Promise((res, rej) => {
-        const w = new Worker(`./saviorsynth_web_v9_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
+        const w = new Worker(`./saviorsynth_web_v10_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
         w.onmessage = (e) => { clearTimeout(t); w.terminate(); if (e.data.type === 'bank') { previewBank = { mips: 1, tables: e.data.preview }; res(e.data.tables); } else rej(new Error(e.data.message)); };
         w.onerror = (e) => { clearTimeout(t); rej(new Error(e.message || 'wavetable worker failed')); };
         w.postMessage({ type: 'gen' });
@@ -816,11 +830,11 @@ async function start() {
     node.onprocessorerror = () => toast('Audio engine stopped (processor error). Reload the page.', true);
     loadUserPresets();
     buildApp();
-    sendRoute();
+    sendRoute(); sendLayerFx();
     levelMatch(0); // trim for the sound the page starts with
     input.autoStart(); // reconnects MIDI silently when permission was granted before
     idb.all().then((o) => { let n = 0; for (const [k, d] of Object.entries(o || {})) { const slot = +k; if (slot >= 0 && slot < 16 && d instanceof Float32Array && d.length === 32 * 10 * 2048) { userTables[slot] = d; post({ type: 'usertable', slot, data: d.slice() }); n++; } } if (n) { drawVisualsSoon(); toast(`Restored ${n} imported wavetable${n === 1 ? '' : 's'}`); } });
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v9_sw.js`).catch((e) => console.warn('service worker not registered', e));
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v10_sw.js`).catch((e) => console.warn('service worker not registered', e));
     ready = true;
     $('#start').hidden = true; $('#app').hidden = false;
     document.querySelectorAll('[data-ver]').forEach((e) => { e.textContent = `web ${VERSION}`; });
@@ -844,4 +858,4 @@ function onNodeMsg(e) {
   }
 }
 $('#startBtn').addEventListener('click', start);
-window.__saviorsynth = { level, rnd, doRandom, levelMatch, route, sendRoute, input, setLayer, savePresetFile, get layerName() { return layerName; }, get layerVals() { return layerVals; }, vals, set, loadPreset, idx: indexOf, userTableCount: () => userTables.filter(Boolean).length, get status() { return status; }, noteOn, noteOff, get ready() { return ready; } }; // handle for automated tests
+window.__saviorsynth = { swapAB, layerFx, level, rnd, doRandom, levelMatch, route, sendRoute, input, setLayer, savePresetFile, get layerName() { return layerName; }, get layerVals() { return layerVals; }, vals, set, loadPreset, idx: indexOf, userTableCount: () => userTables.filter(Boolean).length, get status() { return status; }, noteOn, noteOff, get ready() { return ready; } }; // handle for automated tests

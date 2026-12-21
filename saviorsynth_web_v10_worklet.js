@@ -1,9 +1,9 @@
-// saviorsynth_web_v9_worklet.js - AudioWorklet host for the saviorsynth engine (saviorsynth_web_v9).
+// saviorsynth_web_v10_worklet.js - AudioWorklet host for the saviorsynth engine (saviorsynth_web_v10).
 // The main thread talks to it only through plain messages; nothing here touches the DOM.
-import { WaveBank, N_TABLES } from './saviorsynth_web_v9_wavetable.js';
-import { Engine, EV } from './saviorsynth_web_v9_engine.js';
-import { PARAM_COUNT } from './saviorsynth_web_v9_params.js';
-import { makeProbe } from './saviorsynth_web_v9_loudness.js';
+import { WaveBank, N_TABLES } from './saviorsynth_web_v10_wavetable.js';
+import { Engine, EV } from './saviorsynth_web_v10_engine.js';
+import { PARAM_COUNT } from './saviorsynth_web_v10_params.js';
+import { makeProbe } from './saviorsynth_web_v10_loudness.js';
 
 const BANK_TABLE_LEN = 32 * 10 * 2048;
 const USER_TABLE_LEN = 32 * 10 * 2048; // frames x mips x table size; anything else would read out of range (v2 check)
@@ -62,6 +62,7 @@ class SaviorSynthProcessor extends AudioWorkletProcessor {
       case 'rec': this.setRec(!!m.on); break;
       case 'trim': en.setTrimDb(+m.db); break; // loudness-match gain in dB
       case 'probe': this.startProbe(m); break; // measure a patch's loudness in the background (result: 'level')
+      case 'layerfx': en.setLayerFx(!!m.on); break; // equal-partner layers (own effects per layer) on/off
       case 'route': en.setRoute(m.low | 0, m.lead | 0); break; // split-zone instrument routing
       case 'layer': if (m.v === null) en.resetLayer(); else if (Array.isArray(m.v) && m.v.length === PARAM_COUNT) en.loadLayer(m.v); break; // layer B patch (null = Init)
       case 'ui': this.visible = !!m.visible; break; // hidden tab: no status traffic
@@ -132,4 +133,4 @@ class SaviorSynthProcessor extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('saviorsynth-web-v9', SaviorSynthProcessor);
+registerProcessor('saviorsynth-web-v10', SaviorSynthProcessor);

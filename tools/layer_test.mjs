@@ -1,8 +1,8 @@
 // Layer B tests - a port of the desktop's offline.rs layer tests (crossfade ends, equal power, velocity crossover, no stuck voices, panic).
 // usage: node tools/layer_test.mjs
-import { WaveBank } from '../saviorsynth_web_v9_wavetable.js';
-import { Engine } from '../saviorsynth_web_v9_engine.js';
-import { P, defaultPatch } from '../saviorsynth_web_v9_params.js';
+import { WaveBank } from '../saviorsynth_web_v10_wavetable.js';
+import { Engine } from '../saviorsynth_web_v10_engine.js';
+import { P, defaultPatch } from '../saviorsynth_web_v10_params.js';
 const SR = 48000, bank = WaveBank.generate();
 let fails = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${extra ? '  ' + extra : ''}`); if (!ok) fails++; };
@@ -65,6 +65,27 @@ check('velocity crossfade: hard note -> layer B', same(render(60, 127, aTw, bTw,
   check('split: lead zone -> A only', same(run(72, 2, 1, mixed), run(72, 0, 0, off)));
   check('split: route 0 follows the crossfade', maxDiff(run(48, 0, 0, mixed), run(48, 1, 1, mixed)) > 0.01);
   check('split off: routing is ignored', same(run(48, 1, 2, [['LAYER_ON', 1], ['LAYER_MIX', 0.5], ['SPLIT_ON', 0]]), run(48, 0, 0, [['LAYER_ON', 1], ['LAYER_MIX', 0.5], ['SPLIT_ON', 0]])));
+}
+
+// swap symmetry: lead in A + stab in B must sound like stab in A + lead in B (layer B has its own effects chain)
+{
+  const { PRESETS } = await import('../saviorsynth_web_v10_presets.js');
+  // a dry, sustained lead and a short, wet stab (reverb + delay + chorus): the effects are what swapping used to change
+  const base = PRESETS.find((p) => p.n === 'Init Saw');
+  const lead = { v: Array.from(base.v) }, stab = { v: Array.from(base.v) };
+  for (const [k, x] of [['R_ON', 0], ['DL_ON', 0], ['C_ON', 0]]) lead.v[P[k]] = x;
+  for (const [k, x] of [['R_ON', 1], ['R_MIX', 0.5], ['R_SIZE', 0.9], ['DL_ON', 1], ['DL_MIX', 0.4], ['DL_FB', 0.5], ['C_ON', 1], ['C_MIX', 0.5], ['E1_S', 0], ['E1_D', 0.25], ['A_WT', 3], ['F_CUT', 3000]]) stab.v[P[k]] = x;
+  const N = 65536, bands = [200, 400, 800, 1600, 3200, 6400, 12800]; // (nothing musical below 200 Hz in this test, so no band for it)
+  const fft = (re, im) => { const n = re.length; for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+    for (let len = 2; len <= n; len <<= 1) { const a = -2 * Math.PI / len; for (let i = 0; i < n; i += len) for (let k = 0; k < len / 2; k++) { const wr = Math.cos(a * k), wi = Math.sin(a * k), u = i + k, v = u + len / 2, xr = re[v] * wr - im[v] * wi, xi = re[v] * wi + im[v] * wr; re[v] = re[u] - xr; im[v] = im[u] - xi; re[u] += xr; im[u] += xi; } } };
+  const bandDb = (x) => { const re = Float64Array.from(x.subarray(0, N)), im = new Float64Array(N); for (let i = 0; i < N; i++) re[i] *= 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N); fft(re, im);
+    const out = new Array(bands.length).fill(0); for (let k = 1; k < N / 2; k++) { const f = k * SR / N; const b = bands.findIndex((hz) => f < hz); out[b < 0 ? bands.length - 1 : b] += re[k] * re[k] + im[k] * im[k]; } return out.map((e) => 10 * Math.log10(e + 1e-12)); };
+  const mk = (a, b, sep) => { const e = new Engine(SR, bank); e.setLayerFx(sep); const pa = Float32Array.from(a.v), pb = Float32Array.from(b.v); pa[P.MASTER] = pb[P.MASTER] = 0.7; pa[P.LAYER_ON] = 1; pa[P.LAYER_MIX] = 0.5; pa[P.LAYER_VEL] = 0;
+    e.loadPatch(pa); e.loadLayer(pb); e.snapNow(); e.noteOn(48, 100); e.noteOn(55, 100); const L = new Float32Array(N), R = new Float32Array(N); e.fill(L, R, N); return bandDb(L); };
+  const worst = (x, y) => Math.max(...x.map((v, i) => Math.abs(v - y[i])));
+  const sepDiff = worst(mk(lead, stab, true), mk(stab, lead, true)), shDiff = worst(mk(lead, stab, false), mk(stab, lead, false));
+  check('swap A<->B sounds the same (own effects per layer)', sepDiff < 1.5, `worst band difference ${sepDiff.toFixed(2)} dB`);
+  check('shared effects (desktop mode) do NOT swap cleanly', shDiff > sepDiff + 1.5, `${shDiff.toFixed(2)} dB`);
 }
 // hostile layer input never produces NaN
 {
