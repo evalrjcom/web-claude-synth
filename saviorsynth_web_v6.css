@@ -1,4 +1,4 @@
-/* saviorsynth_web_v5.css - styles for saviorsynth web v5 */
+/* saviorsynth_web_v6.css - styles for saviorsynth web v6 */
 :root{--bg:#0f1117;--panel:#1a1e28;--panel2:#232836;--edge:#2f3547;--txt:#dfe4ee;--dim:#8b93a7;--acc:#4fd1c5;--acc2:#ffb454;--bad:#ff6b6b;--r:8px}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:13px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;-webkit-tap-highlight-color:transparent}

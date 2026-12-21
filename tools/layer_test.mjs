@@ -1,8 +1,8 @@
 // Layer B tests - a port of the desktop's offline.rs layer tests (crossfade ends, equal power, velocity crossover, no stuck voices, panic).
 // usage: node tools/layer_test.mjs
-import { WaveBank } from '../saviorsynth_web_v5_wavetable.js';
-import { Engine } from '../saviorsynth_web_v5_engine.js';
-import { P, defaultPatch } from '../saviorsynth_web_v5_params.js';
+import { WaveBank } from '../saviorsynth_web_v6_wavetable.js';
+import { Engine } from '../saviorsynth_web_v6_engine.js';
+import { P, defaultPatch } from '../saviorsynth_web_v6_params.js';
 const SR = 48000, bank = WaveBank.generate();
 let fails = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${extra ? '  ' + extra : ''}`); if (!ok) fails++; };
@@ -48,6 +48,23 @@ check('velocity crossfade: hard note -> layer B', same(render(60, 127, aTw, bTw,
   for (let n = 60; n < 64; n++) e.noteOn(n, 100); e.fill(L, R, 480);
   e.push({ k: 2 }); for (let k = 0; k < 3000; k++) e.fill(L, R, 480);
   check('panic kills both layers', e.layerActive() === 0 && e.status().voices === 0);
+}
+
+// split routing: each keyboard zone can be forced to layer A or B (0 = crossfade)
+{
+  const sp = [['SPLIT_ON', 1], ['SPLIT_KEY', 60]];
+  const run = (note, low, lead, lay) => {
+    const e = new Engine(SR, bank);
+    e.loadPatch(patch([...aTw, ...sp, ...lay])); e.loadLayer(patch(bTw)); e.setRoute(low, lead); e.snapNow(); e.noteOn(note, 100);
+    const L = new Float32Array(9600), R = new Float32Array(9600); e.fill(L, R, L.length); return L;
+  };
+  const off = [['LAYER_ON', 0]], mixed = on(0.5), offB = (note) => { const e = new Engine(SR, bank); e.loadPatch(patch([...bTw, ...sp, ['LAYER_ON', 0]])); e.snapNow(); e.noteOn(note, 100); const L = new Float32Array(9600), R = new Float32Array(9600); e.fill(L, R, L.length); return L; };
+  check('split: lower zone -> A only', same(run(48, 1, 2, mixed), run(48, 0, 0, off)));
+  check('split: lower zone -> B only', same(run(48, 2, 1, mixed), offB(48)));
+  check('split: lead zone -> B only', same(run(72, 1, 2, mixed), offB(72)));
+  check('split: lead zone -> A only', same(run(72, 2, 1, mixed), run(72, 0, 0, off)));
+  check('split: route 0 follows the crossfade', maxDiff(run(48, 0, 0, mixed), run(48, 1, 1, mixed)) > 0.01);
+  check('split off: routing is ignored', same(run(48, 1, 2, [['LAYER_ON', 1], ['LAYER_MIX', 0.5], ['SPLIT_ON', 0]]), run(48, 0, 0, [['LAYER_ON', 1], ['LAYER_MIX', 0.5], ['SPLIT_ON', 0]])));
 }
 // hostile layer input never produces NaN
 {

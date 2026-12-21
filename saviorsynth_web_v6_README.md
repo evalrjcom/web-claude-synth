@@ -1,4 +1,4 @@
-# saviorsynth web v5 - guide
+# saviorsynth web v6 - guide
 
 A browser port of the saviorsynth wavetable synthesizer (desktop v25: 231 parameters, 372 factory presets).
 Everything runs client-side in an AudioWorklet; there is no server, no tracking and nothing is uploaded.
@@ -16,9 +16,11 @@ Everything runs client-side in an AudioWorklet; there is no server, no tracking 
 * The tempo is frozen while a loop exists, exactly like the desktop looper.
 
 ## Layer (dual / twin instruments)
-The **Layer** tab works like the desktop's Layer B: switch *Layer B* on and every note plays two complete synths at once. Layer A is the main patch; layer B has its own oscillators, filter, envelopes, LFOs and mod matrix and is chosen with its own Category / Preset menus, **Copy main -> B** or **Init B**. The crossfade slider is equal-power (centre = both at -3 dB); *Velocity crossfade* turns it into a crossover velocity (soft = A, hard = B). Effects, drums, looper, chords/arp and globals come from the main patch. Cost: roughly twice the CPU per note. Tip: MIDI-learn the crossfade slider to morph live. Saving a preset (file or browser) with Layer B on stores layer B in a `[layer]` section, and loading it restores the whole stack.
+The **Layer** tab works like the desktop's Layer B: switch *Layer B* on and every note plays two complete synths at once. Layer A is the main patch; layer B has its own oscillators, filter, envelopes, LFOs and mod matrix and is chosen with its own Category / Preset menus, **Copy main -> B** or **Init B**. The crossfade slider is equal-power (centre = both at -3 dB); *Velocity crossfade* turns it into a crossover velocity (soft = A, hard = B). Effects, drums, looper, chords/arp and globals come from the main patch. Cost: roughly twice the CPU per note. Tip: MIDI-learn the crossfade slider to morph live.
 
-## Not ported in web v5
+**Split routing:** on the Play tab, with *Lead split* and Layer B on, the **Lower zone plays** and **Lead zone plays** menus send each side of the keyboard to *A only*, *B only* or *Both (crossfade)* - e.g. a bass on the left hand (A) and a lead on the right (B). The choice is remembered in this browser (it is a web-only setting, not stored in presets). Saving a preset (file or browser) with Layer B on stores layer B in a `[layer]` section, and loading it restores the whole stack.
+
+## Not ported in web v6
 The desktop harmonic editor / lab windows.
 
 ## Accuracy
@@ -35,8 +37,9 @@ Wavetable data is bit-identical to the Rust implementation. The synth engine is 
 Settings -> Pages -> Source: *GitHub Actions* (the included workflow deploys the repo root), or *Deploy from a branch* -> `main` / root. GitHub Pages cannot send COOP/COEP headers, which is why the engine does not use SharedArrayBuffer.
 
 ## Changelog
+* **v6 (1.5.0)** - **split routing**: the keyboard split can now send the lower zone and the lead zone each to layer A, layer B or the crossfade (Play tab); 6 new engine checks in `tools/layer_test.mjs` and a browser test.
 * **v5 (1.4.0)** - **Layer** tab: dual / twin instruments exactly like the desktop's Layer B (own patch per layer, equal-power or velocity crossfade, Category/Preset menus, Copy main -> B, Init B); layered presets save/load a `[layer]` section (file and browser presets; hostile layer data is clamped/ignored); new engine test `tools/layer_test.mjs` (11 checks) and 4 layered cases in the golden fidelity gate, plus layer cases in the end-to-end tests.
-* **v4 (1.3.0)** - new **Input** tab and `saviorsynth_web_v5_input.js`: Web MIDI with hot-plug, per-device on/off, channel filter, velocity curves, channel pressure -> mod wheel, CC121 reset, notes released when a device is unplugged, silent reconnect when permission was granted before, and MIDI learn for any control (knobs, selectors, switches) with a visible/removable mapping list and a common CC map; computer keyboard gets a second (two-row) layout, selectable velocity, `-`/`=` octave, hold-Space sustain pedal and Esc panic. Covered by the end-to-end tests with a simulated MIDI device.
+* **v4 (1.3.0)** - new **Input** tab and `saviorsynth_web_v6_input.js`: Web MIDI with hot-plug, per-device on/off, channel filter, velocity curves, channel pressure -> mod wheel, CC121 reset, notes released when a device is unplugged, silent reconnect when permission was granted before, and MIDI learn for any control (knobs, selectors, switches) with a visible/removable mapping list and a common CC map; computer keyboard gets a second (two-row) layout, selectable velocity, `-`/`=` octave, hold-Space sustain pedal and Esc panic. Covered by the end-to-end tests with a simulated MIDI device.
 * **v3 (1.2.0)** - the wavetable bank is built once in a Web Worker and handed to the audio thread zero-copy (the UI and audio threads no longer stall at start-up, and the page no longer builds it twice); a service worker makes the app start offline; imported wavetables persist in IndexedDB; the audio thread stops sending status while the tab is hidden; user presets and MIDI mappings now use version-independent storage keys (old keys are still read); new CI (`.github/workflows/ci.yml`): engine self-test, `tools/fidelity_check.mjs` (fails if the sound drifts from the Rust reference renders in `tools/golden/`), and Playwright end-to-end tests (`tests/e2e.mjs`, run all with `npm test`).
 * **v2 (1.1.0)** - audit fixes: preset files with keys such as `constructor` no longer crash the loader (own-property lookups); stored MIDI mappings are validated; octave shift no longer leaves notes stuck; user-wavetable messages are length-checked in the worklet and imports capped at 2 minutes; the Sustain button works from the keyboard; recording state resets if the engine errors.
 * **v1 (1.0.0)** - first release.

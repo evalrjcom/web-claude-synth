@@ -1,8 +1,8 @@
-// saviorsynth_web_v5_worklet.js - AudioWorklet host for the saviorsynth engine (saviorsynth_web_v5).
+// saviorsynth_web_v6_worklet.js - AudioWorklet host for the saviorsynth engine (saviorsynth_web_v6).
 // The main thread talks to it only through plain messages; nothing here touches the DOM.
-import { WaveBank, N_TABLES } from './saviorsynth_web_v5_wavetable.js';
-import { Engine, EV } from './saviorsynth_web_v5_engine.js';
-import { PARAM_COUNT } from './saviorsynth_web_v5_params.js';
+import { WaveBank, N_TABLES } from './saviorsynth_web_v6_wavetable.js';
+import { Engine, EV } from './saviorsynth_web_v6_engine.js';
+import { PARAM_COUNT } from './saviorsynth_web_v6_params.js';
 
 const BANK_TABLE_LEN = 32 * 10 * 2048;
 const USER_TABLE_LEN = 32 * 10 * 2048; // frames x mips x table size; anything else would read out of range (v2 check)
@@ -57,6 +57,7 @@ class SaviorSynthProcessor extends AudioWorkletProcessor {
       case 'drum': en.push({ k: EV.Drum, t: m.t | 0, v: m.v | 0 }); break;
       case 'usertable': en.setUserTable(m.slot | 0, m.data instanceof Float32Array && m.data.length === USER_TABLE_LEN ? m.data : null); break;
       case 'rec': this.setRec(!!m.on); break;
+      case 'route': en.setRoute(m.low | 0, m.lead | 0); break; // split-zone instrument routing
       case 'layer': if (m.v === null) en.resetLayer(); else if (Array.isArray(m.v) && m.v.length === PARAM_COUNT) en.loadLayer(m.v); break; // layer B patch (null = Init)
       case 'ui': this.visible = !!m.visible; break; // hidden tab: no status traffic
     }
@@ -110,4 +111,4 @@ class SaviorSynthProcessor extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('saviorsynth-web-v5', SaviorSynthProcessor);
+registerProcessor('saviorsynth-web-v6', SaviorSynthProcessor);

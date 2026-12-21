@@ -1,14 +1,14 @@
-// saviorsynth_web_v5_engine.js -- real-time synthesis engine (port of engine.rs).
+// saviorsynth_web_v6_engine.js -- real-time synthesis engine (port of engine.rs).
 // 16-voice polyphony, two wavetable oscillators with unison + warp + FM/feedback, sub + noise + texture, SVF / ladder
 // filters, 3 envelopes, 4 LFOs, 8-slot mod matrix, chord / arp stage, FX chain, drum machine and looper.
 // Pure JS with no DOM / Web Audio dependency: runs inside the AudioWorklet and in Node (headless self-test).
-import { P, PARAMS, PARAM_COUNT, OSC, ENV, LFO, MODS, MD, SYNC_BEATS, clampParam, isDiscrete, defaultPatch } from './saviorsynth_web_v5_params.js';
-import { WaveBank, N_FRAMES, N_TABLES, N_USER, N_MIPS, TABLE_SIZE } from './saviorsynth_web_v5_wavetable.js';
-import { flush, tanhFast, xorshift, polyblep, noteToHz, Svf, SvfCoef, Dec2, F_LOW, F_HIGH, F_BAND, F_NOTCH } from './saviorsynth_web_v5_dsp.js';
-import { Fx } from './saviorsynth_web_v5_fx.js';
-import { Drums } from './saviorsynth_web_v5_drums.js';
-import { Looper, LState } from './saviorsynth_web_v5_looper.js';
-import { Performer } from './saviorsynth_web_v5_perform.js';
+import { P, PARAMS, PARAM_COUNT, OSC, ENV, LFO, MODS, MD, SYNC_BEATS, clampParam, isDiscrete, defaultPatch } from './saviorsynth_web_v6_params.js';
+import { WaveBank, N_FRAMES, N_TABLES, N_USER, N_MIPS, TABLE_SIZE } from './saviorsynth_web_v6_wavetable.js';
+import { flush, tanhFast, xorshift, polyblep, noteToHz, Svf, SvfCoef, Dec2, F_LOW, F_HIGH, F_BAND, F_NOTCH } from './saviorsynth_web_v6_dsp.js';
+import { Fx } from './saviorsynth_web_v6_fx.js';
+import { Drums } from './saviorsynth_web_v6_drums.js';
+import { Looper, LState } from './saviorsynth_web_v6_looper.js';
+import { Performer } from './saviorsynth_web_v6_perform.js';
 
 export const BLOCK = 16;
 export const MAX_VOICES = 16;
@@ -409,7 +409,7 @@ export class Engine {
     this.voices = Array.from({ length: MAX_VOICES }, (_, i) => new Voice(Math.imul(0x9E3779B9, i + 1)));
     // layer B (port of engine.rs v18): voice i of B mirrors voice i of A (same note / gate / age) but renders with its own patch
     this.voicesB = Array.from({ length: MAX_VOICES }, (_, i) => { const v = new Voice(Math.imul(0x85EBCA6B, i + 7)); v.age = -1; return v; });
-    this.targetB = defaultPatch(); this.snapB = Float32Array.from(this.targetB); this.globLfoB = new Float64Array(4);
+    this.targetB = defaultPatch(); this.routeLow = 0; this.routeLead = 0; this.snapB = Float32Array.from(this.targetB); this.globLfoB = new Float64Array(4);
     this.ecoefB = [new EnvCoef(), new EnvCoef(), new EnvCoef()];
     this.fx = new Fx(sr);
     this.globLfo = new Float64Array(4);
@@ -441,6 +441,8 @@ export class Engine {
   /** Layer B patch (all 231 values; only its sound parameters are used). */
   loadLayer(vals) { const t = this.targetB; for (let i = 0; i < PARAM_COUNT; i++) { const x = +vals[i]; t[i] = clampParam(i, Number.isFinite(x) ? x : PARAMS[i].def); } }
   resetLayer() { this.targetB.set(defaultPatch()); }
+  /** Split zone routing (web addition, not a patch parameter): 0 = both layers per the crossfade, 1 = layer A only, 2 = layer B only. */
+  setRoute(low, lead) { this.routeLow = low === 1 || low === 2 ? low : 0; this.routeLead = lead === 1 || lead === 2 ? lead : 0; }
   layerActive() { let n = 0; for (const v of this.voicesB) if (v.active) n++; return n; }
   push(ev) { if (this.events.length < 4096) this.events.push(ev); else this.dropped = true; }
   noteOn(n, v) { if (n >= 0 && n < 128) this.push({ k: EV.NoteOn, n, v: clamp(v | 0, 1, 127) }); }
@@ -590,7 +592,9 @@ export class Engine {
     for (let i = 0; i < MAX_VOICES; i++) {
       const a = A[i], b = B[i];
       // slider: one position for all notes; velocity mode: the mix is the crossover velocity, soft = A, hard = B
-      const p = velx ? Math.min(1, Math.max(0, (a.vel - mix) * 2 + 0.5)) : mix;
+      let p = velx ? Math.min(1, Math.max(0, (a.vel - mix) * 2 + 0.5)) : mix;
+      // split routing: with the split on, each keyboard zone can be forced to layer A or layer B (0 = follow the crossfade)
+      if (s[P.SPLIT_ON] >= 0.5) { const r = a.lead ? this.routeLead : this.routeLow; if (r === 1) p = 0; else if (r === 2) p = 1; }
       const ga = Math.cos(p * PI / 2), gb = Math.sin(p * PI / 2);
       a.gmul = ga; b.gmul = gb;
       if (a.active) {

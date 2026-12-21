@@ -102,6 +102,15 @@ try {
   check('hostile layer section is clamped, junk ignored', (await page.innerText('#pname')) === 'H' && (await page.evaluate('window.__saviorsynth.layerName')) === 'H (from preset)' && (await page.evaluate('window.__saviorsynth.layerVals[window.__saviorsynth.idx("A_LEVEL")]')) <= 1);
   await page.setInputFiles('input[accept=".scpreset,.txt,text/plain"]', '/tmp/layered.scpreset'); await page.waitForTimeout(300);
   check('layered preset file restores layer B', /from preset/.test(await page.evaluate('window.__saviorsynth.layerName')));
+  // split routing: lead zone -> layer B only, lower zone -> layer A only
+  const sv = 'window.__saviorsynth';
+  await page.evaluate(`${sv}.set(${sv}.idx("SPLIT_ON"),1); ${sv}.set(${sv}.idx("SPLIT_KEY"),60); ${sv}.set(${sv}.idx("LAYER_MIX"),0.5); ${sv}.route.low=1; ${sv}.route.lead=2; ${sv}.sendRoute(); ${sv}.noteOn(48,100)`); await page.waitForTimeout(500);
+  let rt = await page.evaluate(`({a: ${sv}.status.voices, b: ${sv}.status.layerVoices})`);
+  check('lower zone on A only: no B voice sounds', rt.a >= 1, JSON.stringify(rt));
+  await page.evaluate(`${sv}.noteOff(48); ${sv}.noteOn(72,100)`); await page.waitForTimeout(500);
+  rt = await page.evaluate(`({a: ${sv}.status.voices, b: ${sv}.status.layerVoices})`);
+  check('lead zone routed to B: layer B voice plays', rt.b >= 1, JSON.stringify(rt));
+  await page.evaluate(`${sv}.noteOff(72); ${sv}.route.low=0; ${sv}.route.lead=0; ${sv}.sendRoute(); ${sv}.set(${sv}.idx("SPLIT_ON"),0)`);
   await page.evaluate('window.__saviorsynth.set(window.__saviorsynth.idx("LAYER_ON"), 0)');
   await page.click('#tabs button:text-is("Tools")');
   fs.writeFileSync('/tmp/fuzz.scpreset', 'name=Fuzz\nconstructor=1\n__proto__=2\ntoString=3\nMASTER=0.5\n');

@@ -1,13 +1,13 @@
-// saviorsynth_web_v5_app.js - UI + audio glue for saviorsynth web v5 (main thread).
+// saviorsynth_web_v6_app.js - UI + audio glue for saviorsynth web v6 (main thread).
 import {
   PARAMS, PARAM_COUNT, P, indexOf, APP_ID, VERSION, APP_VERSION, clampParam, toNorm, fromNorm, formatParam, defaultPatch,
   isGlobal, isSound, isSession, isPerf, carriesPerf, isDiscrete,
-} from './saviorsynth_web_v5_params.js';
-import { PRESETS } from './saviorsynth_web_v5_presets.js';
-import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v5_wavetable.js';
-import { chordName } from './saviorsynth_web_v5_perform.js';
-import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v5_drums.js';
-import { createInput } from './saviorsynth_web_v5_input.js';
+} from './saviorsynth_web_v6_params.js';
+import { PRESETS } from './saviorsynth_web_v6_presets.js';
+import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v6_wavetable.js';
+import { chordName } from './saviorsynth_web_v6_perform.js';
+import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v6_drums.js';
+import { createInput } from './saviorsynth_web_v6_input.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -25,7 +25,7 @@ const store = { // localStorage that never throws (private mode, blocked storage
   set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } },
 };
 const STORE = 'saviorsynth_web'; // stable key prefix: presets/mappings must survive version bumps (legacy versioned keys are still read)
-const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v5'];
+const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v6'];
 const getCompat = (name) => { let v = store.get(`${STORE}_${name}`); for (let i = 0; v === null && i < LEGACY.length; i++) v = store.get(`${LEGACY[i]}_${name}`); return v; };
 // IndexedDB for imported wavetables (2.6 MB each); every call degrades to a no-op when storage is unavailable
 const idb = {
@@ -55,9 +55,13 @@ const morph = { a: null, b: null, t: 0 };
 let curPreset = -1, userPresets = [];
 let status = { peakL: 0, peakR: 0, voices: 0, chordRoot: -1, chordMask: 0, loopState: 0, loopPos: 0, drumStep: -1, bpmLock: false, scope: null };
 const userTables = new Array(16).fill(null);
+// split-zone routing (web addition; remembered in this browser): 0 = follow the crossfade, 1 = layer A only, 2 = layer B only
+const route = { low: 0, lead: 0 };
+try { const r = JSON.parse(getCompat('route') || '{}'); for (const k of ['low', 'lead']) if ([0, 1, 2].includes(r[k])) route[k] = r[k]; } catch { /* ignore a corrupt value */ }
+const sendRoute = () => post({ type: 'route', low: route.low, lead: route.lead });
 let layerVals = defaultPatch(), layerName = 'Init (default)', layerLbl = null; // layer B's patch (only its sound parameters are used)
 let previewBank = null;
-let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v5_input.js), created before boot
+let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v6_input.js), created before boot
 
 function post(msg, transfer) { if (node) node.port.postMessage(msg, transfer || []); }
 
@@ -158,6 +162,14 @@ function knob(key, label) {
   });
   widgets[i].push(upd); upd();
   return root;
+}
+/** Split-zone instrument chooser: Crossfade (follow the Layer tab) / Layer A only / Layer B only. Needs Layer B on. */
+function routeSelect(zone, label) {
+  const sel = el('select', { 'aria-label': label, title: 'Which instrument this keyboard zone plays. Needs Layer B switched on (Layer tab) and the split on.' },
+    ['Both (crossfade)', 'A only', 'B only'].map((t, i) => el('option', { value: String(i), text: t })));
+  sel.value = String(route[zone]);
+  sel.addEventListener('change', () => { route[zone] = +sel.value; store.set(`${STORE}_route`, JSON.stringify(route)); sendRoute(); });
+  return el('label', { class: 'fld' }, label, sel);
 }
 function select(key, label) {
   const i = indexOf(key), p = PARAMS[i];
@@ -286,7 +298,7 @@ function buildTabs() {
     panel('Progression', row(select('PR_PAT'), select('PR_LEN'), select('PR_S1'), select('PR_S2'), select('PR_S3'), select('PR_S4'))),
     panel('Arpeggiator', row(toggle('AR_ON', 'On'), toggle('AR_LATCH', 'Latch'), select('AR_PAT'), select('AR_RATE'), select('AR_OCT'), select('AR_INVM')), row(knobs(['AR_GATE', 'AR_SWING', 'AR_ACC']))),
     panel('Humanize', row(knobs(['HUM_TIME', 'HUM_VEL', 'HUM_GATE']))),
-    panel('Split / key', row(toggle('SPLIT_ON', 'Lead split'), knobs(['SPLIT_KEY', 'SPLIT_OCT']), select('KEY_ROOT', 'Key'), select('KEY_SCALE', 'Scale'), knob('TRANSPOSE'))),
+    panel('Split / key', row(toggle('SPLIT_ON', 'Lead split'), knobs(['SPLIT_KEY', 'SPLIT_OCT']), routeSelect('low', 'Lower zone plays'), routeSelect('lead', 'Lead zone plays'), select('KEY_ROOT', 'Key'), select('KEY_SCALE', 'Scale'), knob('TRANSPOSE'))),
   ];
   tabs.Layer = layerPanels();
   tabs.Drums = [drumPanel(), looperPanel()];
@@ -687,15 +699,15 @@ async function start() {
     setMsg('Starting audio...');
     ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     await ctx.resume();
-    await ctx.audioWorklet.addModule(`./saviorsynth_web_v5_worklet.js?v=${APP_VERSION}`);
-    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v5', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    await ctx.audioWorklet.addModule(`./saviorsynth_web_v6_worklet.js?v=${APP_VERSION}`);
+    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v6', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     const readyP = new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('engine start timed out')), 30000); node.port.onmessage = (e) => { const m = e.data; if (m.type === 'ready') { clearTimeout(t); res(); } else if (m.type === 'error') { clearTimeout(t); rej(new Error(m.message)); } }; });
     setMsg('Building wavetables...');
     // The bank is built once in a worker (UI and audio threads stay free); if workers are unavailable the worklet and the page build their own.
     let tables = null;
     try {
       tables = await new Promise((res, rej) => {
-        const w = new Worker(`./saviorsynth_web_v5_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
+        const w = new Worker(`./saviorsynth_web_v6_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
         w.onmessage = (e) => { clearTimeout(t); w.terminate(); if (e.data.type === 'bank') { previewBank = { mips: 1, tables: e.data.preview }; res(e.data.tables); } else rej(new Error(e.data.message)); };
         w.onerror = (e) => { clearTimeout(t); rej(new Error(e.message || 'wavetable worker failed')); };
         w.postMessage({ type: 'gen' });
@@ -709,9 +721,10 @@ async function start() {
     node.onprocessorerror = () => toast('Audio engine stopped (processor error). Reload the page.', true);
     loadUserPresets();
     buildApp();
+    sendRoute();
     input.autoStart(); // reconnects MIDI silently when permission was granted before
     idb.all().then((o) => { let n = 0; for (const [k, d] of Object.entries(o || {})) { const slot = +k; if (slot >= 0 && slot < 16 && d instanceof Float32Array && d.length === 32 * 10 * 2048) { userTables[slot] = d; post({ type: 'usertable', slot, data: d.slice() }); n++; } } if (n) { drawVisualsSoon(); toast(`Restored ${n} imported wavetable${n === 1 ? '' : 's'}`); } });
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v5_sw.js`).catch((e) => console.warn('service worker not registered', e));
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v6_sw.js`).catch((e) => console.warn('service worker not registered', e));
     ready = true;
     $('#start').hidden = true; $('#app').hidden = false;
     document.querySelectorAll('[data-ver]').forEach((e) => { e.textContent = `web ${VERSION}`; });
@@ -734,4 +747,4 @@ function onNodeMsg(e) {
   }
 }
 $('#startBtn').addEventListener('click', start);
-window.__saviorsynth = { input, setLayer, savePresetFile, get layerName() { return layerName; }, get layerVals() { return layerVals; }, vals, set, loadPreset, idx: indexOf, userTableCount: () => userTables.filter(Boolean).length, get status() { return status; }, noteOn, noteOff, get ready() { return ready; } }; // handle for automated tests
+window.__saviorsynth = { route, sendRoute, input, setLayer, savePresetFile, get layerName() { return layerName; }, get layerVals() { return layerVals; }, vals, set, loadPreset, idx: indexOf, userTableCount: () => userTables.filter(Boolean).length, get status() { return status; }, noteOn, noteOff, get ready() { return ready; } }; // handle for automated tests
