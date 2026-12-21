@@ -1,13 +1,13 @@
-// saviorsynth_web_v6_app.js - UI + audio glue for saviorsynth web v6 (main thread).
+// saviorsynth_web_v7_app.js - UI + audio glue for saviorsynth web v7 (main thread).
 import {
   PARAMS, PARAM_COUNT, P, indexOf, APP_ID, VERSION, APP_VERSION, clampParam, toNorm, fromNorm, formatParam, defaultPatch,
   isGlobal, isSound, isSession, isPerf, carriesPerf, isDiscrete,
-} from './saviorsynth_web_v6_params.js';
-import { PRESETS } from './saviorsynth_web_v6_presets.js';
-import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v6_wavetable.js';
-import { chordName } from './saviorsynth_web_v6_perform.js';
-import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v6_drums.js';
-import { createInput } from './saviorsynth_web_v6_input.js';
+} from './saviorsynth_web_v7_params.js';
+import { PRESETS } from './saviorsynth_web_v7_presets.js';
+import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v7_wavetable.js';
+import { chordName } from './saviorsynth_web_v7_perform.js';
+import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v7_drums.js';
+import { createInput } from './saviorsynth_web_v7_input.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -25,7 +25,7 @@ const store = { // localStorage that never throws (private mode, blocked storage
   set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } },
 };
 const STORE = 'saviorsynth_web'; // stable key prefix: presets/mappings must survive version bumps (legacy versioned keys are still read)
-const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v6'];
+const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v7'];
 const getCompat = (name) => { let v = store.get(`${STORE}_${name}`); for (let i = 0; v === null && i < LEGACY.length; i++) v = store.get(`${LEGACY[i]}_${name}`); return v; };
 // IndexedDB for imported wavetables (2.6 MB each); every call degrades to a no-op when storage is unavailable
 const idb = {
@@ -61,7 +61,7 @@ try { const r = JSON.parse(getCompat('route') || '{}'); for (const k of ['low', 
 const sendRoute = () => post({ type: 'route', low: route.low, lead: route.lead });
 let layerVals = defaultPatch(), layerName = 'Init (default)', layerLbl = null; // layer B's patch (only its sound parameters are used)
 let previewBank = null;
-let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v6_input.js), created before boot
+let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v7_input.js), created before boot
 
 function post(msg, transfer) { if (node) node.port.postMessage(msg, transfer || []); }
 
@@ -127,14 +127,15 @@ function knob(key, label) {
   const trk = svgEl('path', { class: 'trk', d: arcPath(17, 225, 495), fill: 'none', 'stroke-width': 4, 'stroke-linecap': 'round' });
   const arc = svgEl('path', { class: 'arc', fill: 'none', 'stroke-width': 4, 'stroke-linecap': 'round' });
   const ptr = svgEl('line', { class: 'ptr', 'stroke-width': 2, 'stroke-linecap': 'round' });
-  svg.append(trk, arc, ptr);
+  const cap = svgEl('circle', { class: 'cap', cx: 22, cy: 22, r: 12.5 });
+  svg.append(trk, arc, cap, ptr);
   const val = el('div', { class: 'val' });
   const root = el('div', { class: 'knob', tabindex: 0, role: 'slider', 'aria-label': p.n, 'data-key': key }, svg, el('div', { class: 'lbl', text: label || p.n, title: p.n }), val);
   const upd = () => {
     const n = toNorm(i, vals[i]), a = 225 + n * 270;
     const a0 = bipolar ? 225 + zero * 270 : 225;
     if (Math.abs(a - a0) < 0.5) arc.setAttribute('d', ''); else arc.setAttribute('d', a >= a0 ? arcPath(17, a0, a) : arcPath(17, a, a0));
-    const [x0, y0] = polar(22, 22, 7, a), [x1, y1] = polar(22, 22, 13, a);
+    const [x0, y0] = polar(22, 22, 4.5, a), [x1, y1] = polar(22, 22, 10.5, a);
     ptr.setAttribute('x1', x0); ptr.setAttribute('y1', y0); ptr.setAttribute('x2', x1); ptr.setAttribute('y2', y1);
     const txt = formatParam(i, vals[i]);
     val.textContent = txt; root.setAttribute('aria-valuetext', txt); root.setAttribute('aria-valuenow', n.toFixed(3));
@@ -197,7 +198,7 @@ function hslider(key) {
   widgets[i].push(upd); upd();
   return [r, out];
 }
-const panel = (title, ...kids) => el('div', { class: 'panel' }, el('h3', { text: title }), kids);
+const panel = (title, ...kids) => el('div', { class: 'panel' + (/Oscillator B|Layer B/.test(title) ? ' sideb' : '') }, el('h3', { text: title }), kids); // sideb = layer-B colour coding
 const row = (...k) => el('div', { class: 'row' }, k);
 const knobs = (keys) => keys.map((k) => knob(k));
 
@@ -229,7 +230,7 @@ function drawWave(c, pre) {
     if (f === 0) g.stroke(); // one ghost is enough; the live frame carries the information
   }
   previewTable(td[0], td[1], pos, wbuf);
-  g.strokeStyle = css.getPropertyValue('--acc').trim() || '#4fd1c5'; g.lineWidth = 2 * (w / c.clientWidth); g.beginPath();
+  g.strokeStyle = (pre === 'B' ? css.getPropertyValue('--acc2') : css.getPropertyValue('--acc')).trim() || '#ffb347'; g.shadowColor = g.strokeStyle; g.shadowBlur = 8; g.lineWidth = 2 * (w / c.clientWidth); g.beginPath();
   for (let x = 0; x < wbuf.length; x++) { const X = x / (wbuf.length - 1) * w, Y = h * (0.5 - wbuf[x] * 0.42); x ? g.lineTo(X, Y) : g.moveTo(X, Y); }
   g.stroke();
 }
@@ -245,7 +246,7 @@ let rndTab = null;
 function drawLfo(c, n) {
   const [g, w, h] = fit(c), shape = vals[P[`L${n}_SHAPE`]] | 0;
   if (!rndTab) { rndTab = []; let s = 12345; for (let k = 0; k < 16; k++) { s = (s * 1103515245 + 12345) >>> 0; rndTab.push((s / 4294967296) * 2 - 1); } }
-  g.strokeStyle = '#4fd1c5'; g.lineWidth = 2; g.beginPath();
+  g.strokeStyle = '#ffb347'; g.lineWidth = 2; g.beginPath();
   for (let x = 0; x <= w; x++) {
     const ph = (x / w * 2) % 1, t = x / w * 2; let y;
     switch (shape) {
@@ -333,6 +334,7 @@ function layerPanels() {
     lbl('Save (with Layer B on) stores layer B inside the preset, so the whole stack recalls from Load or the preset browser.', true));
   return [top, patch];
 }
+let layerTab = null; // the Layer tab button (lights up while Layer B is on)
 let layerFill = null; // re-populates layer B's preset menu
 let chordInfo = null, stepBtns = [], loopBtns = {}, loopBar = null, loopLbl = null;
 
@@ -414,7 +416,7 @@ function markPreset() {
   if (!presetUI) return;
   presetUI.list.querySelectorAll('li.sel').forEach((l) => l.classList.remove('sel'));
   const li = presetUI.list.querySelector(`li[data-i="${curPreset}"]`); if (li) { li.classList.add('sel'); li.scrollIntoView({ block: 'nearest' }); }
-  const p = allPresets()[curPreset]; $('#pname').textContent = p ? p.n : 'Custom';
+  const p = allPresets()[curPreset]; $('#pname').textContent = p ? p.n : 'Custom'; const pc = $('#pcat'); if (pc) pc.textContent = p ? p.c : '';
 }
 /** Merge semantics of the desktop app: session settings survive; global settings survive except for Beats/User; the stage survives for plain instrument presets. */
 function mergePreset(pv, cat) {
@@ -432,7 +434,7 @@ function loadPreset(idx) {
   // a layered preset restores layer B's patch and the layer switches (session params, so mergePreset kept the old ones)
   if (p.l) { setLayer(p.l, `${p.n} (from preset)`); for (const k of ['LAYER_ON', 'LAYER_MIX', 'LAYER_VEL']) merged[P[k]] = p.v[P[k]]; }
   loadVals(merged, { sound: true });
-  curPreset = idx; markPreset(); commitHistory();
+  curPreset = idx; document.body.classList.remove('drawer'); markPreset(); commitHistory();
 }
 function stepPreset(d) {
   if (!shown.length) return;
@@ -536,29 +538,33 @@ function buildHeader() {
   morphS.addEventListener('input', () => { morph.t = morphS.value / 100; doMorph(); });
   const cap = (w) => el('button', { type: 'button', text: w.toUpperCase(), title: `Capture current sound as ${w.toUpperCase()}`, onclick: () => { morph[w] = Float32Array.from(vals); toast(`Captured ${w.toUpperCase()}`); } });
   top.append(
-    el('span', { class: 'brand', text: `saviorsynth ${APP_ID.replace(/^saviorsynth_/, '').replace('_', ' ')}` }),
-    el('div', { class: 'grp' }, el('button', { type: 'button', text: '◀', 'aria-label': 'Previous preset', onclick: () => stepPreset(-1) }), el('span', { id: 'pname', text: 'Init' }), el('button', { type: 'button', text: '▶', 'aria-label': 'Next preset', onclick: () => stepPreset(1) })),
+    el('button', { type: 'button', id: 'drawerBtn', class: 'drawerbtn', 'aria-label': 'Show presets', 'aria-expanded': 'false', text: '☰', onclick: () => { const o = document.body.classList.toggle('drawer'); $('#drawerBtn').setAttribute('aria-expanded', o); } }),
+    el('span', { class: 'brand' }, 'savior', el('b', { text: 'synth' }), el('small', { text: APP_ID.replace(/^saviorsynth_/, '').replace('_', ' ') })),
+    el('div', { class: 'grp nav' }, el('button', { type: 'button', text: '◀', 'aria-label': 'Previous preset', onclick: () => stepPreset(-1) }), el('span', { class: 'lcd' }, el('span', { id: 'pname', text: 'Init' }), el('small', { id: 'pcat', text: '' }), el('span', { id: 'voices', class: 'val', text: '0 voices' })), el('button', { type: 'button', text: '▶', 'aria-label': 'Next preset', onclick: () => stepPreset(1) })),
+    el('div', { class: 'hsec' },
     el('div', { class: 'grp' }, el('button', { type: 'button', text: 'Random', onclick: randomize }), el('button', { type: 'button', text: 'Init', onclick: () => loadPreset(PRESETS.findIndex((p) => p.n === 'Init Sine')) }),
       el('button', { type: 'button', text: 'Undo', onclick: () => stepHistory(-1) }), el('button', { type: 'button', text: 'Redo', onclick: () => stepHistory(1) })),
-    el('div', { class: 'grp' }, cap('a'), morphS, cap('b')),
-    knob('MASTER'), bpmKnob,
+    el('div', { class: 'grp morph' }, cap('a'), morphS, cap('b')),
+    el('div', { class: 'grp knobs' }, knob('MASTER'), bpmKnob),
     el('button', { type: 'button', text: 'Tap', onclick: () => {
       const now = performance.now(); if (tap.length && now - tap[tap.length - 1] > 2000) tap.length = 0;
       tap.push(now); if (tap.length > 5) tap.shift();
       if (tap.length >= 2) { const bpm = 60000 / ((tap[tap.length - 1] - tap[0]) / (tap.length - 1)); if (status.bpmLock) toast('Tempo is locked while a loop exists', true); else set(P.BPM, bpm); }
     } }),
-    el('button', { type: 'button', text: 'Panic', onclick: () => { post({ type: 'alloff' }); post({ type: 'bend', v: 0 }); } }),
+    ),
+    el('button', { type: 'button', class: 'panic', text: 'Panic', onclick: () => { post({ type: 'alloff' }); post({ type: 'bend', v: 0 }); } }),
     scope, el('div', { class: 'meter' }, el('i', {}, mL), el('i', {}, mR)),
-    el('span', { id: 'voices', class: 'val', text: '0 voices' }),
   );
   const g = scope.getContext('2d');
   uiTick = () => {
     const s = status;
     mL.style.width = clamp(Math.sqrt(s.peakL) * 100, 0, 100) + '%'; mR.style.width = clamp(Math.sqrt(s.peakR) * 100, 0, 100) + '%';
-    $('#voices').textContent = `${s.voices} voice${s.voices === 1 ? '' : 's'}`;
-    g.clearRect(0, 0, 300, 88);
+    $('#voices').textContent = `${s.voices}${vals[P.LAYER_ON] >= 0.5 ? ' + ' + (s.layerVoices | 0) : ''} voice${s.voices === 1 ? '' : 's'}`;
+    if (layerTab) layerTab.classList.toggle('lit', vals[P.LAYER_ON] >= 0.5);
+    g.shadowBlur = 0; g.clearRect(0, 0, 300, 88);
+    g.strokeStyle = 'rgba(255,179,71,.10)'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, 44.5); g.lineTo(300, 44.5); g.stroke(); // graticule
     if (s.scope) {
-      g.strokeStyle = '#4fd1c5'; g.lineWidth = 2; g.beginPath(); const d = s.scope, n = d.length;
+      g.strokeStyle = '#ffb347'; g.shadowColor = '#ffb347'; g.shadowBlur = 6; g.lineWidth = 2; g.beginPath(); const d = s.scope, n = d.length;
       let st = 0; for (let k = 1; k < n / 2; k++) if (d[k - 1] < 0 && d[k] >= 0) { st = k; break; } // rising zero-crossing trigger
       for (let x = 0; x < 300; x++) { const y = 44 - clamp(d[(st + Math.floor(x * (n / 2) / 300)) % n], -1, 1) * 40; x ? g.lineTo(x, y) : g.moveTo(x, y); }
       g.stroke();
@@ -573,7 +579,7 @@ let uiTick = () => {};
 // ------------------------------------------------------------------ keyboard
 const down = new Map(); // source key -> note
 const noteCount = new Map();
-let baseNote = 48, keyEls = new Map();
+let kbKeys = 0, baseNote = 48, keyEls = new Map();
 const ptr = new Map(); // pointerId -> held note (module level so an octave shift can release them)
 function noteOn(n, v = 100) { if (n < 0 || n > 127) return; noteCount.set(n, (noteCount.get(n) || 0) + 1); post({ type: 'on', n, v }); keyEls.get(n)?.classList.add('on'); }
 function noteOff(n) {
@@ -599,7 +605,7 @@ function buildKeyboard() {
   wheel(pitch, (v) => post({ type: 'bend', v: (v - 0.5) * 2 }), true);
   wheel(modw, (v) => post({ type: 'mod', v }), false);
   const keys = el('div', { id: 'keys', role: 'group', 'aria-label': 'Piano keyboard' });
-  const NKEYS = 37, black = [1, 3, 6, 8, 10];
+  const NKEYS = (kbKeys = innerWidth < 700 ? 25 : 37), black = [1, 3, 6, 8, 10];
   let wi = 0; const whites = []; keyEls = new Map();
   for (let k = 0; k < NKEYS; k++) if (!black.includes(k % 12)) whites.push(k);
   const wW = 100 / whites.length;
@@ -683,11 +689,12 @@ function buildApp() {
   const tabs = buildTabs(), nav = $('#tabs'), host = $('#panels'), els = {}, btns = {};
   for (const name of Object.keys(tabs)) {
     els[name] = el('div', { class: 'tab', role: 'tabpanel' }, tabs[name]); host.append(els[name]);
-    btns[name] = el('button', { type: 'button', role: 'tab', text: name, onclick: () => showTab(name, els, btns) }); nav.append(btns[name]);
+    btns[name] = el('button', { type: 'button', role: 'tab', text: name, onclick: () => showTab(name, els, btns) }); nav.append(btns[name]); if (name === 'Layer') layerTab = btns[name];
   }
   showTab('Sound', els, btns);
   buildHeader(); buildKeyboard(); buildPresetBrowser();
   window.addEventListener('resize', drawVisualsSoon);
+  window.addEventListener('resize', () => { const want = innerWidth < 700 ? 25 : 37; if (want !== kbKeys) { kbKeys = want; for (const [id, note] of ptr) { noteOff(note); ptr.delete(id); } buildKeyboard(); } });
 }
 function setMsg(t, err = false) { const m = $('#startMsg'); m.textContent = t; m.className = 'msg' + (err ? ' err' : ''); }
 
@@ -699,15 +706,15 @@ async function start() {
     setMsg('Starting audio...');
     ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     await ctx.resume();
-    await ctx.audioWorklet.addModule(`./saviorsynth_web_v6_worklet.js?v=${APP_VERSION}`);
-    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v6', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    await ctx.audioWorklet.addModule(`./saviorsynth_web_v7_worklet.js?v=${APP_VERSION}`);
+    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v7', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     const readyP = new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('engine start timed out')), 30000); node.port.onmessage = (e) => { const m = e.data; if (m.type === 'ready') { clearTimeout(t); res(); } else if (m.type === 'error') { clearTimeout(t); rej(new Error(m.message)); } }; });
     setMsg('Building wavetables...');
     // The bank is built once in a worker (UI and audio threads stay free); if workers are unavailable the worklet and the page build their own.
     let tables = null;
     try {
       tables = await new Promise((res, rej) => {
-        const w = new Worker(`./saviorsynth_web_v6_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
+        const w = new Worker(`./saviorsynth_web_v7_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
         w.onmessage = (e) => { clearTimeout(t); w.terminate(); if (e.data.type === 'bank') { previewBank = { mips: 1, tables: e.data.preview }; res(e.data.tables); } else rej(new Error(e.data.message)); };
         w.onerror = (e) => { clearTimeout(t); rej(new Error(e.message || 'wavetable worker failed')); };
         w.postMessage({ type: 'gen' });
@@ -724,7 +731,7 @@ async function start() {
     sendRoute();
     input.autoStart(); // reconnects MIDI silently when permission was granted before
     idb.all().then((o) => { let n = 0; for (const [k, d] of Object.entries(o || {})) { const slot = +k; if (slot >= 0 && slot < 16 && d instanceof Float32Array && d.length === 32 * 10 * 2048) { userTables[slot] = d; post({ type: 'usertable', slot, data: d.slice() }); n++; } } if (n) { drawVisualsSoon(); toast(`Restored ${n} imported wavetable${n === 1 ? '' : 's'}`); } });
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v6_sw.js`).catch((e) => console.warn('service worker not registered', e));
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v7_sw.js`).catch((e) => console.warn('service worker not registered', e));
     ready = true;
     $('#start').hidden = true; $('#app').hidden = false;
     document.querySelectorAll('[data-ver]').forEach((e) => { e.textContent = `web ${VERSION}`; });

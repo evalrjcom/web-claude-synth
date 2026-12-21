@@ -137,6 +137,17 @@ try {
   await page.waitForFunction('window.__saviorsynth && window.__saviorsynth.ready', null, { timeout: 60000 });
   check('starts offline from the service worker cache', true);
   await context.setOffline(false);
+  // phone layout: preset drawer, no sideways page scroll, finger-sized keyboard
+  await page.setViewportSize({ width: 390, height: 800 }); await page.waitForTimeout(400);
+  check('phone: drawer button is visible', await page.locator('#drawerBtn').isVisible());
+  check('phone: page does not scroll sideways', await page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'));
+  check('phone: keyboard shows 2 octaves', (await page.locator('#keys .w').count()) === 15);
+  await page.click('#drawerBtn'); await page.waitForTimeout(350);
+  check('phone: preset drawer opens', await page.evaluate('document.body.classList.contains("drawer")'));
+  await page.locator('#plist li').nth(3).click(); await page.waitForTimeout(200);
+  check('phone: choosing a preset closes the drawer', await page.evaluate('!document.body.classList.contains("drawer")'));
+  await page.setViewportSize({ width: 1280, height: 800 }); await page.waitForTimeout(300);
+  check('desktop: full keyboard again', (await page.locator('#keys .w').count()) === 22);
   check('no page errors', problems.filter((p) => !/Failed to load resource/.test(p)).length === 0, problems.join(' | '));
 } finally { await browser.close(); server.close(); }
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }

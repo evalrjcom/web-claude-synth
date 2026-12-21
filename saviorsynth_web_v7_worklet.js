@@ -1,8 +1,8 @@
-// saviorsynth_web_v6_worklet.js - AudioWorklet host for the saviorsynth engine (saviorsynth_web_v6).
+// saviorsynth_web_v7_worklet.js - AudioWorklet host for the saviorsynth engine (saviorsynth_web_v7).
 // The main thread talks to it only through plain messages; nothing here touches the DOM.
-import { WaveBank, N_TABLES } from './saviorsynth_web_v6_wavetable.js';
-import { Engine, EV } from './saviorsynth_web_v6_engine.js';
-import { PARAM_COUNT } from './saviorsynth_web_v6_params.js';
+import { WaveBank, N_TABLES } from './saviorsynth_web_v7_wavetable.js';
+import { Engine, EV } from './saviorsynth_web_v7_engine.js';
+import { PARAM_COUNT } from './saviorsynth_web_v7_params.js';
 
 const BANK_TABLE_LEN = 32 * 10 * 2048;
 const USER_TABLE_LEN = 32 * 10 * 2048; // frames x mips x table size; anything else would read out of range (v2 check)
@@ -111,4 +111,4 @@ class SaviorSynthProcessor extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('saviorsynth-web-v6', SaviorSynthProcessor);
+registerProcessor('saviorsynth-web-v7', SaviorSynthProcessor);
