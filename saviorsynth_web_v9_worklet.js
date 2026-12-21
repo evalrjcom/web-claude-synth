@@ -1,8 +1,9 @@
-// saviorsynth_web_v8_worklet.js - AudioWorklet host for the saviorsynth engine (saviorsynth_web_v8).
+// saviorsynth_web_v9_worklet.js - AudioWorklet host for the saviorsynth engine (saviorsynth_web_v9).
 // The main thread talks to it only through plain messages; nothing here touches the DOM.
-import { WaveBank, N_TABLES } from './saviorsynth_web_v8_wavetable.js';
-import { Engine, EV } from './saviorsynth_web_v8_engine.js';
-import { PARAM_COUNT } from './saviorsynth_web_v8_params.js';
+import { WaveBank, N_TABLES } from './saviorsynth_web_v9_wavetable.js';
+import { Engine, EV } from './saviorsynth_web_v9_engine.js';
+import { PARAM_COUNT } from './saviorsynth_web_v9_params.js';
+import { makeProbe } from './saviorsynth_web_v9_loudness.js';
 
 const BANK_TABLE_LEN = 32 * 10 * 2048;
 const USER_TABLE_LEN = 32 * 10 * 2048; // frames x mips x table size; anything else would read out of range (v2 check)
@@ -14,6 +15,7 @@ class SaviorSynthProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.engine = null; this.sinceStatus = 0; this.pending = []; this.visible = true;
+    this.job = null; this.bank = null; // background loudness probe (one at a time; a newer request replaces an older one)
     this.rec = null; this.recL = null; this.recR = null; this.recFill = 0;
     this.port.onmessage = (e) => this.onMsg(e.data);
   }
@@ -31,7 +33,8 @@ class SaviorSynthProcessor extends AudioWorkletProcessor {
       let bank;
       if (Array.isArray(tables) && tables.length === N_TABLES && tables.every((t) => t instanceof Float32Array && t.length === BANK_TABLE_LEN)) { bank = new WaveBank(); bank.tables = tables; }
       else bank = WaveBank.generate();
-      this.engine = new Engine(sampleRate, bank);
+      this.bank = bank; this.engine = new Engine(sampleRate, bank);
+      new Engine(sampleRate, bank); // warm-up: keeps the first loudness probe (which builds an engine) from costing audio-thread time
       for (const m of this.pending) this.apply(m);
       this.pending.length = 0;
       this.engine.snapNow();
@@ -57,10 +60,27 @@ class SaviorSynthProcessor extends AudioWorkletProcessor {
       case 'drum': en.push({ k: EV.Drum, t: m.t | 0, v: m.v | 0 }); break;
       case 'usertable': en.setUserTable(m.slot | 0, m.data instanceof Float32Array && m.data.length === USER_TABLE_LEN ? m.data : null); break;
       case 'rec': this.setRec(!!m.on); break;
+      case 'trim': en.setTrimDb(+m.db); break; // loudness-match gain in dB
+      case 'probe': this.startProbe(m); break; // measure a patch's loudness in the background (result: 'level')
       case 'route': en.setRoute(m.low | 0, m.lead | 0); break; // split-zone instrument routing
       case 'layer': if (m.v === null) en.resetLayer(); else if (Array.isArray(m.v) && m.v.length === PARAM_COUNT) en.loadLayer(m.v); break; // layer B patch (null = Init)
       case 'ui': this.visible = !!m.visible; break; // hidden tab: no status traffic
     }
+  }
+
+  /** Starts a loudness measurement of m.patch (+ m.layer) on a private engine; it advances a few samples per audio callback. */
+  startProbe(m) {
+    this.job = null;
+    if (!Array.isArray(m.patch) || m.patch.length !== PARAM_COUNT || !this.bank) return;
+    const layered = Array.isArray(m.layer) && m.layer.length === PARAM_COUNT;
+    try { this.job = { id: m.id | 0, probe: makeProbe(Engine, this.bank, sampleRate, m.patch, layered ? m.layer : null), per: layered ? 128 : 256 }; }
+    catch (err) { this.job = null; this.port.postMessage({ type: 'level', id: m.id | 0, lufs: null, peak: 0 }); }
+  }
+  stepProbe() {
+    const j = this.job; if (!j) return;
+    try {
+      if (j.probe.step(j.per)) { const r = j.probe.result(); this.job = null; this.port.postMessage({ type: 'level', id: j.id, lufs: Number.isFinite(r.lufs) ? r.lufs : null, peak: r.peak }); }
+    } catch (err) { this.job = null; this.port.postMessage({ type: 'level', id: j.id, lufs: null, peak: 0 }); }
   }
 
   setRec(on) {
@@ -98,6 +118,7 @@ class SaviorSynthProcessor extends AudioWorkletProcessor {
       this.port.postMessage({ type: 'error', message: String(err && err.stack || err) });
       this.engine = null; return true;
     }
+    if (this.job) this.stepProbe(); // after the real audio is rendered, so a heavy probe can never delay the notes
     this.sinceStatus += n;
     if (this.sinceStatus >= STATUS_EVERY) {
       this.sinceStatus = 0;
@@ -111,4 +132,4 @@ class SaviorSynthProcessor extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('saviorsynth-web-v8', SaviorSynthProcessor);
+registerProcessor('saviorsynth-web-v9', SaviorSynthProcessor);

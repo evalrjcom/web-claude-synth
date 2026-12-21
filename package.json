@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tools/selftest.mjs all 0.5 && node tools/fidelity_check.mjs && node tools/layer_test.mjs && node tools/fuzz_test.mjs 30 && node tests/e2e.mjs"
+    "test": "node tools/selftest.mjs all 0.5 && node tools/fidelity_check.mjs && node tools/layer_test.mjs && node tools/fuzz_test.mjs 30 && node tools/loudness_check.mjs 60 && node tests/e2e.mjs"
   },
   "devDependencies": { "playwright": "^1.48.0" }
 }

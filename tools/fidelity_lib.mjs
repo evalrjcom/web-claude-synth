@@ -1,9 +1,9 @@
 // Shared by make_golden.mjs and fidelity_check.mjs: renders a preset with the JS engine exactly like the Rust reference renderer
 // (notes [48,55], or [60] for chord/arp presets; held for the whole 1 s window) and returns the left channel.
-import { WaveBank } from '../saviorsynth_web_v8_wavetable.js';
-import { Engine } from '../saviorsynth_web_v8_engine.js';
-import { PRESETS } from '../saviorsynth_web_v8_presets.js';
-import { P } from '../saviorsynth_web_v8_params.js';
+import { WaveBank } from '../saviorsynth_web_v9_wavetable.js';
+import { Engine } from '../saviorsynth_web_v9_engine.js';
+import { PRESETS } from '../saviorsynth_web_v9_presets.js';
+import { P } from '../saviorsynth_web_v9_params.js';
 export const SR = 48000, WINDOW = SR; // 1 second
 export const GOLDEN_IDS = [0, 1, 4, 7, 18, 36, 99, 135, 198, 234, 342, 345];
 export function makeBank() { return WaveBank.generate(); }

@@ -1,9 +1,9 @@
 // Headless self-test (Node >= 18): renders factory presets through the real engine and checks for NaN/inf, silence,
 // clipping and CPU cost. usage: node tools/selftest.mjs [all|N|name-substring] [seconds]
-import { WaveBank } from '../saviorsynth_web_v8_wavetable.js';
-import { Engine } from '../saviorsynth_web_v8_engine.js';
-import { PRESETS } from '../saviorsynth_web_v8_presets.js';
-import { P, PARAM_COUNT } from '../saviorsynth_web_v8_params.js';
+import { WaveBank } from '../saviorsynth_web_v9_wavetable.js';
+import { Engine } from '../saviorsynth_web_v9_engine.js';
+import { PRESETS } from '../saviorsynth_web_v9_presets.js';
+import { P, PARAM_COUNT } from '../saviorsynth_web_v9_params.js';
 
 const arg = process.argv[2] || 'all', secs = parseFloat(process.argv[3] || '1.5'), SR = 48000;
 let t0 = performance.now();

@@ -1,4 +1,4 @@
-// saviorsynth_web_v8_looper.js -- audio looper (port of looper.rs): records the live output for N bars (or free length),
+// saviorsynth_web_v9_looper.js -- audio looper (port of looper.rs): records the live output for N bars (or free length),
 // loops it with unlimited overdub passes and a one-level overdub undo. Buffers are allocated on first use.
 export const MAX_SECS = 32;
 const MAX_FRAMES = 4000000;

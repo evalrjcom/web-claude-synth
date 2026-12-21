@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generates saviorsynth_web_vN_drumdata.js (kit character tables + 16-step patterns) straight from drums.rs so nothing is retyped by hand.
-usage: gen_web_drums.py <path/to/drums.rs> <version-tag e.g. v8> <out-dir>"""
+usage: gen_web_drums.py <path/to/drums.rs> <version-tag e.g. v9> <out-dir>"""
 import re, sys, os, json
 src, tag, out = sys.argv[1], sys.argv[2], sys.argv[3]
 t = open(src, encoding="utf-8").read()

@@ -1,14 +1,14 @@
-// saviorsynth_web_v8_engine.js -- real-time synthesis engine (port of engine.rs).
+// saviorsynth_web_v9_engine.js -- real-time synthesis engine (port of engine.rs).
 // 16-voice polyphony, two wavetable oscillators with unison + warp + FM/feedback, sub + noise + texture, SVF / ladder
 // filters, 3 envelopes, 4 LFOs, 8-slot mod matrix, chord / arp stage, FX chain, drum machine and looper.
 // Pure JS with no DOM / Web Audio dependency: runs inside the AudioWorklet and in Node (headless self-test).
-import { P, PARAMS, PARAM_COUNT, OSC, ENV, LFO, MODS, MD, SYNC_BEATS, clampParam, isDiscrete, defaultPatch } from './saviorsynth_web_v8_params.js';
-import { WaveBank, N_FRAMES, N_TABLES, N_USER, N_MIPS, TABLE_SIZE } from './saviorsynth_web_v8_wavetable.js';
-import { flush, tanhFast, xorshift, polyblep, noteToHz, Svf, SvfCoef, Dec2, F_LOW, F_HIGH, F_BAND, F_NOTCH } from './saviorsynth_web_v8_dsp.js';
-import { Fx } from './saviorsynth_web_v8_fx.js';
-import { Drums } from './saviorsynth_web_v8_drums.js';
-import { Looper, LState } from './saviorsynth_web_v8_looper.js';
-import { Performer } from './saviorsynth_web_v8_perform.js';
+import { P, PARAMS, PARAM_COUNT, OSC, ENV, LFO, MODS, MD, SYNC_BEATS, clampParam, isDiscrete, defaultPatch } from './saviorsynth_web_v9_params.js';
+import { WaveBank, N_FRAMES, N_TABLES, N_USER, N_MIPS, TABLE_SIZE } from './saviorsynth_web_v9_wavetable.js';
+import { flush, tanhFast, xorshift, polyblep, noteToHz, Svf, SvfCoef, Dec2, F_LOW, F_HIGH, F_BAND, F_NOTCH } from './saviorsynth_web_v9_dsp.js';
+import { Fx } from './saviorsynth_web_v9_fx.js';
+import { Drums } from './saviorsynth_web_v9_drums.js';
+import { Looper, LState } from './saviorsynth_web_v9_looper.js';
+import { Performer } from './saviorsynth_web_v9_perform.js';
 
 export const BLOCK = 16;
 export const MAX_VOICES = 16;
@@ -409,6 +409,7 @@ export class Engine {
     this.voices = Array.from({ length: MAX_VOICES }, (_, i) => new Voice(Math.imul(0x9E3779B9, i + 1)));
     // layer B (port of engine.rs v18): voice i of B mirrors voice i of A (same note / gate / age) but renders with its own patch
     this.voicesB = Array.from({ length: MAX_VOICES }, (_, i) => { const v = new Voice(Math.imul(0x85EBCA6B, i + 7)); v.age = -1; return v; });
+    this.trim = 1; this.trimCur = 1; // loudness-match gain (linear), ramped per block; set by setTrimDb
     this.targetB = defaultPatch(); this.routeLow = 0; this.routeLead = 0; this.snapB = Float32Array.from(this.targetB); this.globLfoB = new Float64Array(4);
     this.ecoefB = [new EnvCoef(), new EnvCoef(), new EnvCoef()];
     this.fx = new Fx(sr);
@@ -441,6 +442,8 @@ export class Engine {
   /** Layer B patch (all 231 values; only its sound parameters are used). */
   loadLayer(vals) { const t = this.targetB; for (let i = 0; i < PARAM_COUNT; i++) { const x = +vals[i]; t[i] = clampParam(i, Number.isFinite(x) ? x : PARAMS[i].def); } }
   resetLayer() { this.targetB.set(defaultPatch()); }
+  /** Loudness-match trim in dB (web addition, not a patch parameter). Clamped to a sane range; non-numbers mean 0 dB. */
+  setTrimDb(db) { const d = Number.isFinite(db) ? Math.min(24, Math.max(-36, db)) : 0; this.trim = Math.pow(10, d / 20); }
   /** Split zone routing (web addition, not a patch parameter): 0 = both layers per the crossfade, 1 = layer A only, 2 = layer B only. */
   setRoute(low, lead) { this.routeLow = low === 1 || low === 2 ? low : 0; this.routeLead = lead === 1 || lead === 2 ? lead : 0; }
   layerActive() { let n = 0; for (const v of this.voicesB) if (v.active) n++; return n; }
@@ -652,7 +655,8 @@ export class Engine {
     this.loopPos = this.looper.progress();
     this.drumStep = this.drums.curStep;
     this.fx.beginBlock(s, bpm);
-    const m = s[P.MASTER], mg = m * m * 2;
+    this.trimCur += (this.trim - this.trimCur) * 0.2; // smooth, click-free level changes
+    const m = s[P.MASTER], mg = m * m * 2 * this.trimCur;
     const dl = this.dl, dr = this.dr; dl.fill(0); dr.fill(0);
     this.drums.process(s, bpm, this.sr, dl, dr);
     if (this.drums.barFired || s[P.DR_RUN] < 0.5) this.looper.onBar();

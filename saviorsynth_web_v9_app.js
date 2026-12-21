@@ -1,13 +1,15 @@
-// saviorsynth_web_v8_app.js - UI + audio glue for saviorsynth web v8 (main thread).
+// saviorsynth_web_v9_app.js - UI + audio glue for saviorsynth web v9 (main thread).
 import {
   PARAMS, PARAM_COUNT, P, indexOf, APP_ID, VERSION, APP_VERSION, clampParam, toNorm, fromNorm, formatParam, defaultPatch,
   isGlobal, isSound, isSession, isPerf, carriesPerf, isDiscrete,
-} from './saviorsynth_web_v8_params.js';
-import { PRESETS } from './saviorsynth_web_v8_presets.js';
-import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v8_wavetable.js';
-import { chordName } from './saviorsynth_web_v8_perform.js';
-import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v8_drums.js';
-import { createInput } from './saviorsynth_web_v8_input.js';
+} from './saviorsynth_web_v9_params.js';
+import { PRESETS } from './saviorsynth_web_v9_presets.js';
+import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v9_wavetable.js';
+import { chordName } from './saviorsynth_web_v9_perform.js';
+import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v9_drums.js';
+import { createInput } from './saviorsynth_web_v9_input.js';
+import { LOUD_TARGET, LOUD_TRIM_DB } from './saviorsynth_web_v9_loudnessdata.js';
+import { trimDbFor } from './saviorsynth_web_v9_loudness.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -25,7 +27,7 @@ const store = { // localStorage that never throws (private mode, blocked storage
   set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } },
 };
 const STORE = 'saviorsynth_web'; // stable key prefix: presets/mappings must survive version bumps (legacy versioned keys are still read)
-const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v8'];
+const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v9'];
 const getCompat = (name) => { let v = store.get(`${STORE}_${name}`); for (let i = 0; v === null && i < LEGACY.length; i++) v = store.get(`${LEGACY[i]}_${name}`); return v; };
 // IndexedDB for imported wavetables (2.6 MB each); every call degrades to a no-op when storage is unavailable
 const idb = {
@@ -59,9 +61,16 @@ const userTables = new Array(16).fill(null);
 const route = { low: 0, lead: 0 };
 try { const r = JSON.parse(getCompat('route') || '{}'); for (const k of ['low', 'lead']) if ([0, 1, 2].includes(r[k])) route[k] = r[k]; } catch { /* ignore a corrupt value */ }
 const sendRoute = () => post({ type: 'route', low: route.low, lead: route.lead });
+// randomize settings (remembered): which layer(s) Random / Mutate act on, and how far Mutate wanders
+const rnd = { target: 'ab', amount: 0.35 };
+try { const r = JSON.parse(getCompat('rand') || '{}'); if (['a', 'b', 'ab'].includes(r.target)) rnd.target = r.target; if (Number.isFinite(r.amount)) rnd.amount = Math.min(1, Math.max(0.05, r.amount)); } catch { /* ignore a corrupt value */ }
+const saveRnd = () => store.set(`${STORE}_rand`, JSON.stringify(rnd));
+let customName = 'Custom'; // LCD name while the sound is not a stored preset (Random / Mutate)
+// loudness matching (web addition): every preset is trimmed to the same perceived level (see saviorsynth_web_v9_loudness.js)
+const level = { on: getCompat('autolevel') !== '0', db: 0, id: 0, timer: 0, measured: 0 }; // measured counts finished live measurements (tests)
 let layerVals = defaultPatch(), layerName = 'Init (default)', layerLbl = null; // layer B's patch (only its sound parameters are used)
 let previewBank = null;
-let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v8_input.js), created before boot
+let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v9_input.js), created before boot
 
 function post(msg, transfer) { if (node) node.port.postMessage(msg, transfer || []); }
 
@@ -73,6 +82,8 @@ function set(i, v, opt = {}) {
   refresh(i);
   if (!opt.noHist) pushHistory();
   if (opt.vizOnly !== true) drawVisualsSoon();
+  // a layer switched on/off (or re-balanced while on) changes the overall loudness: re-match (debounced while a slider is dragged)
+  if (i === P.LAYER_ON) levelMatch(200); else if ((i === P.LAYER_MIX || i === P.LAYER_VEL) && vals[P.LAYER_ON] >= 0.5) levelMatch(700);
 }
 function refresh(i) { for (const f of widgets[i]) f(); }
 function refreshAll() { for (let i = 0; i < PARAM_COUNT; i++) refresh(i); drawVisualsSoon(); }
@@ -82,6 +93,7 @@ function setLayer(arr, name) {
   layerName = name || 'Init (default)';
   post({ type: 'layer', v: arr ? Array.from(layerVals) : null });
   if (layerLbl) layerLbl.textContent = `Layer B patch: ${layerName}`;
+  if (vals[P.LAYER_ON] >= 0.5) levelMatch(300);
 }
 function loadVals(arr, { sound = false, snap = false } = {}) {
   for (let i = 0; i < PARAM_COUNT; i++) vals[i] = clampParam(i, arr[i]);
@@ -377,7 +389,11 @@ function toolsPanel() {
   const recBtn = el('button', { type: 'button', class: 'rec', 'aria-pressed': 'false', text: 'Record WAV', onclick: toggleRec });
   recBtn.id = 'recBtn';
   const forget = el('button', { type: 'button', text: 'Forget imported wavetables', onclick: async () => { await idb.clear(); userTables.fill(null); for (let k = 0; k < 16; k++) post({ type: 'usertable', slot: k, data: null }); drawVisualsSoon(); toast('Imported wavetables removed'); } });
+  const amt = el('select', { 'aria-label': 'Mutate amount' }, [['Subtle', 0.15], ['Medium', 0.35], ['Wild', 0.7]].map(([t, v]) => el('option', { value: v, text: t })));
+  amt.value = String([0.15, 0.35, 0.7].reduce((b, x) => Math.abs(x - rnd.amount) < Math.abs(b - rnd.amount) ? x : b)); amt.addEventListener('change', () => { rnd.amount = +amt.value; saveRnd(); });
+  const auto = el('button', { type: 'button', 'aria-pressed': String(level.on), text: 'Auto-level presets', title: 'Match every preset, random and layered sound to the same perceived loudness', onclick: () => { level.on = !level.on; auto.setAttribute('aria-pressed', String(level.on)); store.set(`${STORE}_autolevel`, level.on ? '1' : '0'); levelMatch(0); } });
   return panel('Tools',
+    row(auto, el('span', { id: 'levelInfo', class: 'val', style: 'color:var(--dim)' }), el('label', { class: 'fld' }, 'Mutate amount', amt)),
     row(recBtn),
     row(el('button', { type: 'button', text: 'Load preset file...', onclick: () => fileP.click() }), el('button', { type: 'button', text: 'Save preset file', onclick: savePresetFile }), el('button', { type: 'button', text: 'Save to browser', onclick: saveUserPreset }), fileP),
     row(el('label', { class: 'fld' }, 'Import wavetable into', slot), el('button', { type: 'button', text: 'Choose audio file...', onclick: () => fileW.click() }), forget, fileW),
@@ -416,7 +432,7 @@ function markPreset() {
   if (!presetUI) return;
   presetUI.list.querySelectorAll('li.sel').forEach((l) => l.classList.remove('sel'));
   const li = presetUI.list.querySelector(`li[data-i="${curPreset}"]`); if (li) { li.classList.add('sel'); li.scrollIntoView({ block: 'nearest' }); }
-  const p = allPresets()[curPreset]; $('#pname').textContent = p ? p.n : 'Custom'; const pc = $('#pcat'); if (pc) pc.textContent = p ? p.c : '';
+  const p = allPresets()[curPreset]; $('#pname').textContent = p ? p.n : customName; updateLevelUI();
 }
 /** Merge semantics of the desktop app: session settings survive; global settings survive except for Beats/User; the stage survives for plain instrument presets. */
 function mergePreset(pv, cat) {
@@ -434,16 +450,17 @@ function loadPreset(idx) {
   // a layered preset restores layer B's patch and the layer switches (session params, so mergePreset kept the old ones)
   if (p.l) { setLayer(p.l, `${p.n} (from preset)`); for (const k of ['LAYER_ON', 'LAYER_MIX', 'LAYER_VEL']) merged[P[k]] = p.v[P[k]]; }
   loadVals(merged, { sound: true });
-  curPreset = idx; document.body.classList.remove('drawer'); markPreset(); commitHistory();
+  curPreset = idx; document.body.classList.remove('drawer'); markPreset(); commitHistory(); levelMatch(0);
 }
 function stepPreset(d) {
   if (!shown.length) return;
   let k = shown.indexOf(curPreset); k = k < 0 ? (d > 0 ? 0 : shown.length - 1) : (k + d + shown.length) % shown.length;
   loadPreset(shown[k]);
 }
-function randomize() {
+/** A brand-new random patch (sound parameters only; global / session / performance settings are copied from `base`). */
+function freshPatch(base) {
   const v = defaultPatch(), r = Math.random, ex = (lo, hi, t) => lo * Math.pow(hi / lo, t);
-  for (let i = 0; i < PARAM_COUNT; i++) if (isGlobal(i) || isSession(i)) v[i] = vals[i];
+  for (let i = 0; i < PARAM_COUNT; i++) if (!isSound(i)) v[i] = base[i];
   const s = (k, x) => { v[P[k]] = clampParam(P[k], x); };
   for (const o of ['A', 'B']) {
     s(o + '_WT', Math.floor(r() * 16)); s(o + '_POS', r()); s(o + '_UNI', 1 + Math.floor(r() * r() * 6)); s(o + '_DET', 0.1 + r() * 0.4);
@@ -458,7 +475,56 @@ function randomize() {
   s('R_ON', r() > 0.4 ? 1 : 0); s('R_MIX', 0.1 + r() * 0.3); s('R_SIZE', 0.4 + r() * 0.5);
   s('DL_ON', r() > 0.55 ? 1 : 0); s('DL_SYNC', 4); s('DL_FB', 0.3 + r() * 0.3); s('C_ON', r() > 0.55 ? 1 : 0);
   s('D_ON', r() > 0.8 ? 1 : 0); s('D_TYPE', Math.floor(r() * 4)); s('D_DRIVE', r() * 0.5);
-  loadVals(v, { sound: true }); curPreset = -1; markPreset(); commitHistory();
+  return v;
+}
+// Mutate keeps a patch's identity: tuning, polyphony, filter routing, LFO sync / trigger and the mod-matrix wiring never change
+const KEEP = /^(MASTER|VOICES|BEND|MODE|GLIDE|A_ON|F_ON|F_R[ABSN]|F_TYPE|[AB]_OCT|[AB]_SEMI|SUB_OCT|L\d_(SYNC|TRIG)|DL_SYNC|M\d_(SRC|DST))$/;
+const TOGGLES = /^(B_ON|SUB_ON|NOISE_ON|TEX_ON|D_ON|C_ON|DL_ON|DL_PP|R_ON)$/;
+const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+/** A variation of `src`: continuous parameters wander by `amount` (0..1) in their natural (log for time/frequency) scale; a few switches / waveforms may change. */
+function mutatePatch(src, amount) {
+  const v = Float32Array.from(src);
+  for (let i = 0; i < PARAM_COUNT; i++) {
+    if (!isSound(i)) continue;
+    const p = PARAMS[i], k = p.k; if (KEEP.test(k)) continue;
+    if (p.kind === 'bool') { if (TOGGLES.test(k) && Math.random() < amount * 0.06) v[i] = v[i] >= 0.5 ? 0 : 1; continue; }
+    if (p.kind === 'enum') { if (Math.random() < amount * (/_WT$/.test(k) ? 0.25 : 0.1)) v[i] = /_WT$/.test(k) ? Math.floor(Math.random() * 16) : p.min + Math.floor(Math.random() * (p.max - p.min + 1)); continue; }
+    if (p.kind === 'int') { if (Math.random() < amount * 0.3) v[i] = clampParam(i, v[i] + (Math.random() < 0.5 ? -1 : 1)); continue; } // unison count +-1
+    v[i] = clampParam(i, fromNorm(i, toNorm(i, v[i]) + gauss() * amount * 0.2));
+  }
+  return v;
+}
+/** Random (kind 'new': a fresh patch) or Mutate (kind 'mutate': a variation of the current one) on layer A, layer B, or both (only when Layer B is on). */
+function doRandom(kind) {
+  const layered = vals[P.LAYER_ON] >= 0.5, t = layered ? rnd.target : 'a';
+  const baseName = $('#pname').textContent.replace(/( ~)+$/, '');
+  if (t !== 'b') { // layer A (the main patch)
+    loadVals(kind === 'new' ? freshPatch(vals) : mutatePatch(vals, rnd.amount), { sound: true });
+    customName = kind === 'new' ? 'Random' : `${baseName} ~`; curPreset = -1;
+  }
+  if (t !== 'a') setLayer(kind === 'new' ? freshPatch(layerVals) : mutatePatch(layerVals, rnd.amount), kind === 'new' ? 'random' : `${layerName.replace(/( ~)+$/, '')} ~`);
+  markPreset(); commitHistory(); levelMatch(0);
+  toast(`${kind === 'new' ? 'Random' : 'Mutate'}: ${t === 'ab' ? 'layers A + B' : t === 'a' ? (layered ? 'layer A' : 'sound') : 'layer B'}`);
+}
+const randomize = () => doRandom('new');
+
+// ------------------------------------------------------------------ loudness matching
+function setTrim(db) { level.db = db; post({ type: 'trim', db }); updateLevelUI(); }
+/** Re-matches the level of the current sound: instant from the factory table for an unlayered factory preset, otherwise a background measurement in the audio worklet. */
+function levelMatch(delay = 0) {
+  clearTimeout(level.timer); level.id++;
+  if (!level.on) { setTrim(0); return; }
+  level.timer = setTimeout(() => {
+    const layered = vals[P.LAYER_ON] >= 0.5;
+    if (curPreset >= 0 && curPreset < PRESETS.length && !layered && Number.isFinite(LOUD_TRIM_DB[curPreset])) { setTrim(LOUD_TRIM_DB[curPreset]); return; }
+    post({ type: 'probe', id: level.id, patch: Array.from(vals), layer: layered ? Array.from(layerVals) : null });
+  }, delay);
+}
+function onLevel(m) { if (m.id !== level.id || !level.on) return; level.measured++; setTrim(Number.isFinite(m.lufs) ? trimDbFor(m.lufs, m.peak, LOUD_TARGET) : 0); }
+function updateLevelUI() {
+  const p = allPresets()[curPreset], pc = $('#pcat');
+  if (pc) pc.textContent = `${p ? p.c : ''}${level.on && Math.abs(level.db) >= 0.05 ? ` ${p ? '·' : ''} ${level.db > 0 ? '+' : ''}${level.db.toFixed(1)} dB` : ''}`.trim();
+  const r = $('#levelInfo'); if (r) r.textContent = level.on ? `Level match: ${level.db > 0 ? '+' : ''}${level.db.toFixed(1)} dB (target ${LOUD_TARGET} LUFS on a C3 probe note)` : 'Level match is off: presets play at their own levels';
 }
 function sanitizeName(s) { const t = [...String(s)].filter((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127).slice(0, 48).join('').trim(); return t || 'Untitled'; }
 function presetToText(name, cat, v, layer) {
@@ -548,7 +614,7 @@ function buildHeader() {
     el('span', { class: 'brand' }, 'savior', el('b', { text: 'synth' }), el('small', { text: APP_ID.replace(/^saviorsynth_/, '').replace('_', ' ') })),
     el('div', { class: 'grp nav' }, el('button', { type: 'button', text: '◀', 'aria-label': 'Previous preset', onclick: () => stepPreset(-1) }), el('span', { class: 'lcd' }, el('span', { id: 'pname', text: 'Init' }), el('small', { id: 'pcat', text: '' }), el('span', { id: 'voices', class: 'val', text: '0 voices' })), el('button', { type: 'button', text: '▶', 'aria-label': 'Next preset', onclick: () => stepPreset(1) })),
     el('div', { class: 'hsec' },
-    el('div', { class: 'grp' }, el('button', { type: 'button', text: 'Random', onclick: randomize }), el('button', { type: 'button', text: 'Init', onclick: () => loadPreset(PRESETS.findIndex((p) => p.n === 'Init Sine')) }),
+    el('div', { class: 'grp' }, el('button', { type: 'button', text: 'Random', title: 'A brand-new random sound (on the layer(s) chosen by the target menu)', onclick: () => doRandom('new') }), el('button', { type: 'button', text: 'Mutate', title: 'A variation of the current sound: same character, different details (amount in Tools)', onclick: () => doRandom('mutate') }), randTarget, el('button', { type: 'button', text: 'Init', onclick: () => loadPreset(PRESETS.findIndex((p) => p.n === 'Init Sine')) }),
       el('button', { type: 'button', text: 'Undo', onclick: () => stepHistory(-1) }), el('button', { type: 'button', text: 'Redo', onclick: () => stepHistory(1) })),
     el('div', { class: 'grp morph' }, cap('a'), morphS, cap('b')),
     el('div', { class: 'grp knobs' }, knob('MASTER'), bpmKnob),
@@ -567,6 +633,7 @@ function buildHeader() {
     mL.style.width = clamp(Math.sqrt(s.peakL) * 100, 0, 100) + '%'; mR.style.width = clamp(Math.sqrt(s.peakR) * 100, 0, 100) + '%';
     $('#voices').textContent = `${s.voices}${vals[P.LAYER_ON] >= 0.5 ? ' + ' + (s.layerVoices | 0) : ''} voice${s.voices === 1 ? '' : 's'}`;
     if (layerTab) layerTab.classList.toggle('lit', vals[P.LAYER_ON] >= 0.5);
+    randTarget.hidden = !(vals[P.LAYER_ON] >= 0.5);
     g.shadowBlur = 0; g.clearRect(0, 0, 300, 88);
     g.strokeStyle = 'rgba(255,179,71,.10)'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, 44.5); g.lineTo(300, 44.5); g.stroke(); // graticule
     if (s.scope) {
@@ -691,6 +758,10 @@ function showTab(name, tabs, btns) {
   for (const k in tabs) { tabs[k].classList.toggle('show', k === name); btns[k].setAttribute('aria-selected', k === name); btns[k].tabIndex = k === name ? 0 : -1; btns[k].classList.toggle('on', k === name); }
   drawVisualsSoon();
 }
+const randTarget = el('select', { id: 'randTarget', class: 'lyrsel', 'aria-label': 'Random and Mutate act on', title: 'With Layer B on: which layer Random / Mutate change', hidden: true },
+  [['ab', 'A + B'], ['a', 'A only'], ['b', 'B only']].map(([v, t]) => el('option', { value: v, text: t })));
+randTarget.value = rnd.target;
+randTarget.addEventListener('change', () => { rnd.target = randTarget.value; saveRnd(); });
 function buildApp() {
   const tabs = buildTabs(), nav = $('#tabs'), host = $('#panels'), els = {}, btns = {};
   for (const name of Object.keys(tabs)) {
@@ -723,15 +794,15 @@ async function start() {
     setMsg('Starting audio...');
     ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     await ctx.resume();
-    await ctx.audioWorklet.addModule(`./saviorsynth_web_v8_worklet.js?v=${APP_VERSION}`);
-    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v8', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    await ctx.audioWorklet.addModule(`./saviorsynth_web_v9_worklet.js?v=${APP_VERSION}`);
+    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v9', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     const readyP = new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('engine start timed out')), 30000); node.port.onmessage = (e) => { const m = e.data; if (m.type === 'ready') { clearTimeout(t); res(); } else if (m.type === 'error') { clearTimeout(t); rej(new Error(m.message)); } }; });
     setMsg('Building wavetables...');
     // The bank is built once in a worker (UI and audio threads stay free); if workers are unavailable the worklet and the page build their own.
     let tables = null;
     try {
       tables = await new Promise((res, rej) => {
-        const w = new Worker(`./saviorsynth_web_v8_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
+        const w = new Worker(`./saviorsynth_web_v9_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
         w.onmessage = (e) => { clearTimeout(t); w.terminate(); if (e.data.type === 'bank') { previewBank = { mips: 1, tables: e.data.preview }; res(e.data.tables); } else rej(new Error(e.data.message)); };
         w.onerror = (e) => { clearTimeout(t); rej(new Error(e.message || 'wavetable worker failed')); };
         w.postMessage({ type: 'gen' });
@@ -746,9 +817,10 @@ async function start() {
     loadUserPresets();
     buildApp();
     sendRoute();
+    levelMatch(0); // trim for the sound the page starts with
     input.autoStart(); // reconnects MIDI silently when permission was granted before
     idb.all().then((o) => { let n = 0; for (const [k, d] of Object.entries(o || {})) { const slot = +k; if (slot >= 0 && slot < 16 && d instanceof Float32Array && d.length === 32 * 10 * 2048) { userTables[slot] = d; post({ type: 'usertable', slot, data: d.slice() }); n++; } } if (n) { drawVisualsSoon(); toast(`Restored ${n} imported wavetable${n === 1 ? '' : 's'}`); } });
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v8_sw.js`).catch((e) => console.warn('service worker not registered', e));
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v9_sw.js`).catch((e) => console.warn('service worker not registered', e));
     ready = true;
     $('#start').hidden = true; $('#app').hidden = false;
     document.querySelectorAll('[data-ver]').forEach((e) => { e.textContent = `web ${VERSION}`; });
@@ -765,10 +837,11 @@ function onNodeMsg(e) {
   const m = e.data;
   switch (m.type) {
     case 'status': status = m; break;
+    case 'level': onLevel(m); break;
     case 'recChunk': if (rec.active) { rec.l.push(m.l); rec.r.push(m.r); rec.frames += m.l.length; if (rec.frames > MAX_REC_SECS * ctx.sampleRate && rec.on) { toggleRec(); toast('Recording stopped at the 5 minute limit'); } } break;
     case 'recDone': rec.active = false; finishRec(); break;
     case 'error': toast(`Audio engine error: ${m.message.split('\n')[0]}`, true); if (rec.on) toggleRec(); break;
   }
 }
 $('#startBtn').addEventListener('click', start);
-window.__saviorsynth = { route, sendRoute, input, setLayer, savePresetFile, get layerName() { return layerName; }, get layerVals() { return layerVals; }, vals, set, loadPreset, idx: indexOf, userTableCount: () => userTables.filter(Boolean).length, get status() { return status; }, noteOn, noteOff, get ready() { return ready; } }; // handle for automated tests
+window.__saviorsynth = { level, rnd, doRandom, levelMatch, route, sendRoute, input, setLayer, savePresetFile, get layerName() { return layerName; }, get layerVals() { return layerVals; }, vals, set, loadPreset, idx: indexOf, userTableCount: () => userTables.filter(Boolean).length, get status() { return status; }, noteOn, noteOff, get ready() { return ready; } }; // handle for automated tests

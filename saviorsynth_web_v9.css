@@ -1,4 +1,4 @@
-/* saviorsynth_web_v8.css - styles for saviorsynth web v8
+/* saviorsynth_web_v9.css - styles for saviorsynth web v9
    Look: an analog "faceplate" - graphite metal, amber phosphor for layer A, cyan for layer B, engraved panels, LCD readouts.
    System font stacks only (no web fonts: the app must work offline and send nothing anywhere). */
 :root{
@@ -194,3 +194,5 @@ button.panic:hover{border-color:var(--bad);background:#3a1a16}
 @media (max-width:700px){.lcd #voices{display:block}}
 /* audit: a closed phone drawer must not be reachable with Tab / screen readers */
 @media (max-width:700px){#presets{visibility:hidden;transition:transform .25s cubic-bezier(.2,.8,.2,1),visibility 0s .25s}body.drawer #presets{visibility:visible;transition:transform .25s cubic-bezier(.2,.8,.2,1),visibility 0s}}
+
+#randTarget{min-width:0;padding:4px 6px;font:11px var(--disp);letter-spacing:.06em;text-transform:uppercase;color:var(--acc2);border-color:#27474f}

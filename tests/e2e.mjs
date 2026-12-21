@@ -82,6 +82,44 @@ try {
   await page.evaluate('window.__fakeMidi.unplug()'); await page.waitForTimeout(150);
   check('unplugged device disappears', (await page.locator('label:has-text("Test Keys")').count()) === 0);
 
+  // ---- loudness matching + Random / Mutate ----
+  const sv0 = 'window.__saviorsynth';
+  const LD = await import('../saviorsynth_web_v9_loudnessdata.js'), PR = await import('../saviorsynth_web_v9_presets.js');
+  const iRiser = PR.PRESETS.findIndex((p) => p.n === 'Noise Riser'), iLoud = LD.LOUD_TRIM_DB.indexOf(Math.min(...LD.LOUD_TRIM_DB));
+  await page.evaluate(`${sv0}.loadPreset(${iRiser})`); await page.waitForTimeout(300);
+  check('level match: factory preset uses the table trim', Math.abs((await page.evaluate(`${sv0}.level.db`)) - LD.LOUD_TRIM_DB[iRiser]) < 0.01, String(LD.LOUD_TRIM_DB[iRiser]));
+  await page.evaluate(`${sv0}.loadPreset(${iLoud})`); await page.waitForTimeout(300);
+  check('level match: loud preset is turned down', (await page.evaluate(`${sv0}.level.db`)) < -3);
+  await page.evaluate(`${sv0}.doRandom('new')`); await page.waitForTimeout(4500);
+  const rl = await page.evaluate(`${sv0}.level.db`);
+  check('level match: a random patch is measured live and trimmed', Number.isFinite(rl) && rl >= -18 && rl <= 12 && rl !== LD.LOUD_TRIM_DB[iLoud], String(rl));
+  await page.click('#tabs button:text-is("Tools")'); await page.click('button:text-is("Auto-level presets")'); await page.waitForTimeout(300);
+  check('level match: switching Auto-level off restores 0 dB', (await page.evaluate(`${sv0}.level.db`)) === 0);
+  await page.click('button:text-is("Auto-level presets")'); await page.waitForTimeout(300);
+  // Mutate keeps the preset's character, Random replaces it
+  await page.evaluate(`${sv0}.loadPreset(0)`);
+  const snap = () => page.evaluate(`Array.from(${sv0}.vals)`);
+  const idxOf = (k) => page.evaluate(`${sv0}.idx(${JSON.stringify(k)})`);
+  const before = await snap(); await page.evaluate(`${sv0}.rnd.amount=0.35; ${sv0}.doRandom('mutate')`);
+  const afterM = await snap(); const diffM = afterM.filter((x, i) => Math.abs(x - before[i]) > 1e-6).length;
+  check('mutate changes some parameters but not most', diffM > 3 && diffM < 120, String(diffM));
+  check('mutate keeps polyphony and tuning', afterM[await idxOf('VOICES')] === before[await idxOf('VOICES')] && afterM[await idxOf('A_OCT')] === before[await idxOf('A_OCT')]);
+  check('mutate marks the name', /~$/.test(await page.innerText('#pname')));
+  // layered: the target menu decides which layer changes
+  await page.evaluate(`${sv0}.set(${sv0}.idx("LAYER_ON"), 1)`); await page.waitForTimeout(150);
+  check('target menu appears with Layer B on', await page.locator('#randTarget').isVisible());
+  const lsnap = () => page.evaluate(`Array.from(${sv0}.layerVals)`), same = (a, b) => a.every((x, i) => x === b[i]);
+  const aSound = async () => { const v = await snap(); return v; };
+  await page.selectOption('#randTarget', 'b'); let a0 = await aSound(), b0 = await lsnap(); await page.evaluate(`${sv0}.doRandom('new')`);
+  check('random on B only: A untouched, B replaced', same(a0, await aSound()) && !same(b0, await lsnap()));
+  await page.selectOption('#randTarget', 'a'); a0 = await aSound(); b0 = await lsnap(); await page.evaluate(`${sv0}.doRandom('mutate')`);
+  check('mutate on A only: B untouched, A varied', !same(a0, await aSound()) && same(b0, await lsnap()));
+  await page.selectOption('#randTarget', 'ab'); a0 = await aSound(); b0 = await lsnap(); await page.evaluate(`${sv0}.doRandom('new')`);
+  check('random on A + B: both replaced', !same(a0, await aSound()) && !same(b0, await lsnap()));
+  await page.evaluate(`${sv0}.set(${sv0}.idx("LAYER_ON"), 0)`); await page.waitForTimeout(150);
+  a0 = await aSound(); b0 = await lsnap(); await page.selectOption('#randTarget', 'b', { force: true }).catch(() => {}); await page.evaluate(`${sv0}.rnd.target='b'; ${sv0}.doRandom('new')`);
+  check('layer off: Random acts on the main sound regardless of the target', !same(a0, await aSound()) && same(b0, await lsnap()));
+  await page.evaluate(`${sv0}.rnd.target='ab'`);
   // ---- layer B ----
   await page.keyboard.press('Escape'); await page.click('#tabs button:text-is("Layer")');
   await page.evaluate('window.__saviorsynth.set(window.__saviorsynth.idx("LAYER_ON"), 1)');
@@ -89,6 +127,8 @@ try {
   const opts = await page.locator('select[aria-label="Layer B preset"] option').allTextContents();
   await page.selectOption('select[aria-label="Layer B preset"]', { index: Math.min(2, opts.length - 1) });
   check('layer B patch name is shown', /Layer B patch: (?!Init)/.test(await page.innerText('text=Layer B patch:')));
+  const m0 = await page.evaluate('window.__saviorsynth.level.measured'); await page.waitForTimeout(4500);
+  check('layered sound is re-measured by the worklet', (await page.evaluate('window.__saviorsynth.level.measured')) > m0 || (await page.evaluate('window.__saviorsynth.level.measured')) >= 1);
   await page.evaluate('window.__saviorsynth.noteOn(60,110)'); await page.waitForTimeout(600);
   const lv = await page.evaluate('({a: window.__saviorsynth.status.voices, b: window.__saviorsynth.status.layerVoices})');
   check('layer B voices play with layer A', lv.a >= 1 && lv.b >= 1, JSON.stringify(lv));

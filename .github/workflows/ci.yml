@@ -19,6 +19,7 @@ jobs:
       - run: node tools/fidelity_check.mjs          # must not drift from the Rust reference (baseline + 3 dB)
       - run: node tools/layer_test.mjs              # layer B: crossfade maths, voice lifecycle, hostile values
       - run: node tools/fuzz_test.mjs 40 1          # random/hostile events: no exception, NaN, runaway level or stuck voice
+      - run: node tools/loudness_check.mjs 60       # every preset trimmed to the same loudness (sampled)
       - run: npm install --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
       - run: node tests/e2e.mjs

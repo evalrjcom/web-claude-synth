@@ -1,4 +1,4 @@
-// saviorsynth_web_v8_input.js - hardware MIDI controller + computer keyboard input for saviorsynth web v8.
+// saviorsynth_web_v9_input.js - hardware MIDI controller + computer keyboard input for saviorsynth web v9.
 // Everything the player touches lives here: Web MIDI (hot-plug, per-device enable, channel filter, velocity curve, pitch bend, mod wheel,
 // channel pressure, sustain pedal, program change, MIDI learn for ANY control) and the computer keyboard (two layouts, octave, velocity, sustain, panic).
 // The host (app) supplies sound/UI callbacks, so this module has no DOM dependency beyond the controls it builds and the key listeners it installs.
