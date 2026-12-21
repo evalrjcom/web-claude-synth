@@ -137,6 +137,11 @@ try {
   await page.waitForFunction('window.__saviorsynth && window.__saviorsynth.ready', null, { timeout: 60000 });
   check('starts offline from the service worker cache', true);
   await context.setOffline(false);
+  // tabs: arrow keys move between tabs (WAI-ARIA), only the selected tab is in the Tab order
+  await page.focus('#tabs button[aria-selected=true]'); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(150);
+  check('tabs: ArrowRight selects the next tab', (await page.innerText('#tabs button[aria-selected=true]')) !== 'Sound');
+  check('tabs: unselected tabs are out of the Tab order', (await page.locator('#tabs button[tabindex="0"]').count()) === 1);
+  await page.click('#tabs button:text-is("Sound")');
   // phone layout: preset drawer, no sideways page scroll, finger-sized keyboard
   await page.setViewportSize({ width: 390, height: 800 }); await page.waitForTimeout(400);
   check('phone: drawer button is visible', await page.locator('#drawerBtn').isVisible());
@@ -146,6 +151,10 @@ try {
   check('phone: preset drawer opens', await page.evaluate('document.body.classList.contains("drawer")'));
   await page.locator('#plist li').nth(3).click(); await page.waitForTimeout(200);
   check('phone: choosing a preset closes the drawer', await page.evaluate('!document.body.classList.contains("drawer")'));
+  await page.click('#drawerBtn'); await page.waitForTimeout(300); await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+  check('phone: Esc closes the drawer', await page.evaluate('!document.body.classList.contains("drawer")'));
+  await page.click('#drawerBtn'); await page.waitForTimeout(300); await page.mouse.click(380, 500); await page.waitForTimeout(300);
+  check('phone: tapping outside closes the drawer', await page.evaluate('!document.body.classList.contains("drawer")'));
   await page.setViewportSize({ width: 1280, height: 800 }); await page.waitForTimeout(300);
   check('desktop: full keyboard again', (await page.locator('#keys .w').count()) === 22);
   check('no page errors', problems.filter((p) => !/Failed to load resource/.test(p)).length === 0, problems.join(' | '));

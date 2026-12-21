@@ -1,8 +1,8 @@
 // Layer B tests - a port of the desktop's offline.rs layer tests (crossfade ends, equal power, velocity crossover, no stuck voices, panic).
 // usage: node tools/layer_test.mjs
-import { WaveBank } from '../saviorsynth_web_v7_wavetable.js';
-import { Engine } from '../saviorsynth_web_v7_engine.js';
-import { P, defaultPatch } from '../saviorsynth_web_v7_params.js';
+import { WaveBank } from '../saviorsynth_web_v8_wavetable.js';
+import { Engine } from '../saviorsynth_web_v8_engine.js';
+import { P, defaultPatch } from '../saviorsynth_web_v8_params.js';
 const SR = 48000, bank = WaveBank.generate();
 let fails = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${extra ? '  ' + extra : ''}`); if (!ok) fails++; };

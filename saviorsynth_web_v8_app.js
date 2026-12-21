@@ -1,13 +1,13 @@
-// saviorsynth_web_v7_app.js - UI + audio glue for saviorsynth web v7 (main thread).
+// saviorsynth_web_v8_app.js - UI + audio glue for saviorsynth web v8 (main thread).
 import {
   PARAMS, PARAM_COUNT, P, indexOf, APP_ID, VERSION, APP_VERSION, clampParam, toNorm, fromNorm, formatParam, defaultPatch,
   isGlobal, isSound, isSession, isPerf, carriesPerf, isDiscrete,
-} from './saviorsynth_web_v7_params.js';
-import { PRESETS } from './saviorsynth_web_v7_presets.js';
-import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v7_wavetable.js';
-import { chordName } from './saviorsynth_web_v7_perform.js';
-import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v7_drums.js';
-import { createInput } from './saviorsynth_web_v7_input.js';
+} from './saviorsynth_web_v8_params.js';
+import { PRESETS } from './saviorsynth_web_v8_presets.js';
+import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v8_wavetable.js';
+import { chordName } from './saviorsynth_web_v8_perform.js';
+import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v8_drums.js';
+import { createInput } from './saviorsynth_web_v8_input.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -25,7 +25,7 @@ const store = { // localStorage that never throws (private mode, blocked storage
   set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } },
 };
 const STORE = 'saviorsynth_web'; // stable key prefix: presets/mappings must survive version bumps (legacy versioned keys are still read)
-const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v7'];
+const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v8'];
 const getCompat = (name) => { let v = store.get(`${STORE}_${name}`); for (let i = 0; v === null && i < LEGACY.length; i++) v = store.get(`${LEGACY[i]}_${name}`); return v; };
 // IndexedDB for imported wavetables (2.6 MB each); every call degrades to a no-op when storage is unavailable
 const idb = {
@@ -61,7 +61,7 @@ try { const r = JSON.parse(getCompat('route') || '{}'); for (const k of ['low', 
 const sendRoute = () => post({ type: 'route', low: route.low, lead: route.lead });
 let layerVals = defaultPatch(), layerName = 'Init (default)', layerLbl = null; // layer B's patch (only its sound parameters are used)
 let previewBank = null;
-let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v7_input.js), created before boot
+let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v8_input.js), created before boot
 
 function post(msg, transfer) { if (node) node.port.postMessage(msg, transfer || []); }
 
@@ -497,9 +497,13 @@ function savePresetFile() {
 function saveUserPreset() {
   const name = (prompt('Preset name', 'My preset') || '').trim(); if (!name) return;
   userPresets.push(vals[P.LAYER_ON] >= 0.5 ? { n: sanitizeName(name), c: 'User', v: Array.from(vals), l: Array.from(layerVals) } : { n: sanitizeName(name), c: 'User', v: Array.from(vals) }); // with layering on, the preset carries layer B too
-  persistUser(); rebuildBrowser(); toast('Saved to this browser (category User)');
+  if (userPresets.length > MAX_USER_PRESETS) { userPresets.pop(); toast(`Limit of ${MAX_USER_PRESETS} browser presets reached - delete some first`, true); return; }
+  // audit fix: the success toast used to replace the error toast when storage failed
+  if (persistUser()) { rebuildBrowser(); toast('Saved to this browser (category User)'); } else rebuildBrowser();
 }
-function persistUser() { if (!store.set(STORE + '_user', JSON.stringify(userPresets.map((p) => ({ n: p.n, c: p.c, v: p.v, l: p.l }))))) toast('Could not store presets in this browser', true); }
+const MAX_USER_PRESETS = 500; // audit: matches the load-time cap, so the list can never grow past what is restored
+/** Writes the user presets; returns false (and tells the user) when the browser refuses, e.g. a full or blocked localStorage. */
+function persistUser() { const ok = store.set(STORE + '_user', JSON.stringify(userPresets.map((p) => ({ n: p.n, c: p.c, v: p.v, l: p.l })))); if (!ok) toast('Could not store presets in this browser (storage full or blocked) - save a preset file instead', true); return ok; }
 function loadUserPresets() {
   try {
     const a = JSON.parse(getCompat('user') || '[]');
@@ -511,7 +515,9 @@ async function importPresetFile(f) {
   try {
     if (f.size > 200000) throw new Error('preset file too large');
     const p = parsePresetText(await f.text(), sanitizeName(f.name.replace(/\.[^.]+$/, '')));
-    userPresets.push(p); persistUser(); rebuildBrowser(); loadPreset(PRESETS.length + userPresets.length - 1); toast(`Loaded "${p.n}"`);
+    // audit fix: a loaded file is a session preset only; it is no longer silently written into browser storage (unbounded growth / quota)
+    if (userPresets.length >= MAX_USER_PRESETS) userPresets.shift();
+    userPresets.push(p); rebuildBrowser(); loadPreset(PRESETS.length + userPresets.length - 1); toast(`Loaded "${p.n}" (use Save in browser to keep it)`);
   } catch (e) { toast(`Could not load preset: ${e.message}`, true); }
 }
 
@@ -682,18 +688,29 @@ input = createInput({
 
 // ------------------------------------------------------------------ boot
 function showTab(name, tabs, btns) {
-  for (const k in tabs) { tabs[k].classList.toggle('show', k === name); btns[k].setAttribute('aria-selected', k === name); btns[k].classList.toggle('on', k === name); }
+  for (const k in tabs) { tabs[k].classList.toggle('show', k === name); btns[k].setAttribute('aria-selected', k === name); btns[k].tabIndex = k === name ? 0 : -1; btns[k].classList.toggle('on', k === name); }
   drawVisualsSoon();
 }
 function buildApp() {
   const tabs = buildTabs(), nav = $('#tabs'), host = $('#panels'), els = {}, btns = {};
   for (const name of Object.keys(tabs)) {
-    els[name] = el('div', { class: 'tab', role: 'tabpanel' }, tabs[name]); host.append(els[name]);
-    btns[name] = el('button', { type: 'button', role: 'tab', text: name, onclick: () => showTab(name, els, btns) }); nav.append(btns[name]); if (name === 'Layer') layerTab = btns[name];
+    els[name] = el('div', { class: 'tab', role: 'tabpanel', id: `panel_${name}`, 'aria-labelledby': `tab_${name}` }, tabs[name]); host.append(els[name]);
+    btns[name] = el('button', { type: 'button', role: 'tab', id: `tab_${name}`, 'aria-controls': `panel_${name}`, text: name, onclick: () => showTab(name, els, btns) }); nav.append(btns[name]); if (name === 'Layer') layerTab = btns[name];
   }
   showTab('Sound', els, btns);
+  // WAI-ARIA tabs: arrow keys / Home / End move between tabs; only the selected tab is in the Tab order
+  nav.setAttribute('role', 'tablist');
+  nav.addEventListener('keydown', (e) => {
+    const names = Object.keys(btns), cur = names.findIndex((k) => btns[k] === document.activeElement); if (cur < 0) return;
+    let nx = -1; if (e.key === 'ArrowRight') nx = (cur + 1) % names.length; else if (e.key === 'ArrowLeft') nx = (cur + names.length - 1) % names.length; else if (e.key === 'Home') nx = 0; else if (e.key === 'End') nx = names.length - 1;
+    if (nx < 0) return; e.preventDefault(); showTab(names[nx], els, btns); btns[names[nx]].focus();
+  });
   buildHeader(); buildKeyboard(); buildPresetBrowser();
   window.addEventListener('resize', drawVisualsSoon);
+  // phone preset drawer: tap outside or press Esc to close; keep the hidden drawer out of the tab order (see CSS)
+  const closeDrawer = () => { document.body.classList.remove('drawer'); $('#drawerBtn')?.setAttribute('aria-expanded', 'false'); };
+  document.addEventListener('pointerdown', (e) => { if (document.body.classList.contains('drawer') && !e.target.closest('#presets, #drawerBtn')) closeDrawer(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('drawer')) closeDrawer(); });
   window.addEventListener('resize', () => { const want = innerWidth < 700 ? 25 : 37; if (want !== kbKeys) { kbKeys = want; for (const [id, note] of ptr) { noteOff(note); ptr.delete(id); } buildKeyboard(); } });
 }
 function setMsg(t, err = false) { const m = $('#startMsg'); m.textContent = t; m.className = 'msg' + (err ? ' err' : ''); }
@@ -706,15 +723,15 @@ async function start() {
     setMsg('Starting audio...');
     ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     await ctx.resume();
-    await ctx.audioWorklet.addModule(`./saviorsynth_web_v7_worklet.js?v=${APP_VERSION}`);
-    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v7', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    await ctx.audioWorklet.addModule(`./saviorsynth_web_v8_worklet.js?v=${APP_VERSION}`);
+    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v8', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     const readyP = new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('engine start timed out')), 30000); node.port.onmessage = (e) => { const m = e.data; if (m.type === 'ready') { clearTimeout(t); res(); } else if (m.type === 'error') { clearTimeout(t); rej(new Error(m.message)); } }; });
     setMsg('Building wavetables...');
     // The bank is built once in a worker (UI and audio threads stay free); if workers are unavailable the worklet and the page build their own.
     let tables = null;
     try {
       tables = await new Promise((res, rej) => {
-        const w = new Worker(`./saviorsynth_web_v7_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
+        const w = new Worker(`./saviorsynth_web_v8_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
         w.onmessage = (e) => { clearTimeout(t); w.terminate(); if (e.data.type === 'bank') { previewBank = { mips: 1, tables: e.data.preview }; res(e.data.tables); } else rej(new Error(e.data.message)); };
         w.onerror = (e) => { clearTimeout(t); rej(new Error(e.message || 'wavetable worker failed')); };
         w.postMessage({ type: 'gen' });
@@ -731,7 +748,7 @@ async function start() {
     sendRoute();
     input.autoStart(); // reconnects MIDI silently when permission was granted before
     idb.all().then((o) => { let n = 0; for (const [k, d] of Object.entries(o || {})) { const slot = +k; if (slot >= 0 && slot < 16 && d instanceof Float32Array && d.length === 32 * 10 * 2048) { userTables[slot] = d; post({ type: 'usertable', slot, data: d.slice() }); n++; } } if (n) { drawVisualsSoon(); toast(`Restored ${n} imported wavetable${n === 1 ? '' : 's'}`); } });
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v7_sw.js`).catch((e) => console.warn('service worker not registered', e));
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v8_sw.js`).catch((e) => console.warn('service worker not registered', e));
     ready = true;
     $('#start').hidden = true; $('#app').hidden = false;
     document.querySelectorAll('[data-ver]').forEach((e) => { e.textContent = `web ${VERSION}`; });

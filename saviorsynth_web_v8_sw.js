@@ -1,11 +1,11 @@
-// saviorsynth_web_v7_sw.js - service worker: precaches the app so it starts offline; network-first so updates are picked up when online.
-const APP_VERSION = '1.6.0';
-const CACHE = 'saviorsynth-web-v7-' + APP_VERSION;
+// saviorsynth_web_v8_sw.js - service worker: precaches the app so it starts offline; network-first so updates are picked up when online.
+const APP_VERSION = '1.6.1';
+const CACHE = 'saviorsynth-web-v8-' + APP_VERSION;
 const FILES = [
-  './', './index.html', './saviorsynth_web_v7.css', './saviorsynth_web_v7_app.js', './saviorsynth_web_v7_worklet.js', './saviorsynth_web_v7_wtworker.js', './saviorsynth_web_v7_input.js',
-  './saviorsynth_web_v7_params.js', './saviorsynth_web_v7_paramdata.js', './saviorsynth_web_v7_presets.js', './saviorsynth_web_v7_wavetable.js',
-  './saviorsynth_web_v7_dsp.js', './saviorsynth_web_v7_fx.js', './saviorsynth_web_v7_drums.js', './saviorsynth_web_v7_drumdata.js',
-  './saviorsynth_web_v7_looper.js', './saviorsynth_web_v7_perform.js', './saviorsynth_web_v7_engine.js',
+  './', './index.html', './saviorsynth_web_v8.css', './saviorsynth_web_v8_app.js', './saviorsynth_web_v8_worklet.js', './saviorsynth_web_v8_wtworker.js', './saviorsynth_web_v8_input.js',
+  './saviorsynth_web_v8_params.js', './saviorsynth_web_v8_paramdata.js', './saviorsynth_web_v8_presets.js', './saviorsynth_web_v8_wavetable.js',
+  './saviorsynth_web_v8_dsp.js', './saviorsynth_web_v8_fx.js', './saviorsynth_web_v8_drums.js', './saviorsynth_web_v8_drumdata.js',
+  './saviorsynth_web_v8_looper.js', './saviorsynth_web_v8_perform.js', './saviorsynth_web_v8_engine.js',
 ];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
