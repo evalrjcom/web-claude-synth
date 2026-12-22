@@ -1,4 +1,4 @@
-// saviorsynth_web_v11_wavetable.js -- band-limited wavetable bank (port of wavetable.rs).
+// saviorsynth_web_v12_wavetable.js -- band-limited wavetable bank (port of wavetable.rs).
 // 16 factory tables x 32 frames, each frame stored as 10 mip levels (every level halves the harmonic count) so the
 // oscillator can pick an alias-free level. Generated once at start-up with an in-house radix-2 FFT.
 // Layout of a table: Float32Array( N_FRAMES * N_MIPS * TABLE_SIZE ), index ((frame * N_MIPS) + mip) * TABLE_SIZE + n.

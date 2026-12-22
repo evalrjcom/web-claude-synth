@@ -1,10 +1,10 @@
 // Output limiter test: the loudest things a player can do (full master, a 6-note chord at full velocity, layers on) must stay
 // under the ceiling without NaN, and the limiter must be doing the work (the same render without it gets louder).
 // usage: node tools/limiter_test.mjs
-import { WaveBank } from '../saviorsynth_web_v11_wavetable.js';
-import { Engine } from '../saviorsynth_web_v11_engine.js';
-import { PRESETS } from '../saviorsynth_web_v11_presets.js';
-import { P, PARAM_COUNT, clampParam } from '../saviorsynth_web_v11_params.js';
+import { WaveBank } from '../saviorsynth_web_v12_wavetable.js';
+import { Engine } from '../saviorsynth_web_v12_engine.js';
+import { PRESETS } from '../saviorsynth_web_v12_presets.js';
+import { P, PARAM_COUNT, clampParam } from '../saviorsynth_web_v12_params.js';
 const SR = 48000, bank = WaveBank.generate();
 let fails = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${extra ? '  ' + extra : ''}`); if (!ok) fails++; };

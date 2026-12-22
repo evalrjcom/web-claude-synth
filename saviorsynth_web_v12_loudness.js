@@ -1,8 +1,8 @@
-// saviorsynth_web_v11_loudness.js -- perceived-loudness measurement used to level-match every preset (web addition).
+// saviorsynth_web_v12_loudness.js -- perceived-loudness measurement used to level-match every preset (web addition).
 // Method: ITU-R BS.1770 K-weighting + 400 ms momentary loudness of a fixed probe note, the same for every patch, so all presets
-// end up at the same perceived level. The factory table (saviorsynth_web_v11_loudnessdata.js) is generated offline by
+// end up at the same perceived level. The factory table (saviorsynth_web_v12_loudnessdata.js) is generated offline by
 // tools/make_loudness.mjs; user / imported / random / layered patches are measured live in the audio worklet.
-import { P } from './saviorsynth_web_v11_params.js';
+import { P } from './saviorsynth_web_v12_params.js';
 
 export const PROBE_NOTE = 48;       // C3, velocity 100: one held note then release
 export const PROBE_VEL = 100;

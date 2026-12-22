@@ -84,7 +84,7 @@ try {
 
   // ---- loudness matching + Random / Mutate ----
   const sv0 = 'window.__saviorsynth';
-  const LD = await import('../saviorsynth_web_v11_loudnessdata.js'), PR = await import('../saviorsynth_web_v11_presets.js');
+  const LD = await import('../saviorsynth_web_v12_loudnessdata.js'), PR = await import('../saviorsynth_web_v12_presets.js');
   const iRiser = PR.PRESETS.findIndex((p) => p.n === 'Noise Riser'), iLoud = LD.LOUD_TRIM_DB.indexOf(Math.min(...LD.LOUD_TRIM_DB));
   await page.evaluate(`${sv0}.loadPreset(${iRiser})`); await page.waitForTimeout(300);
   check('level match: factory preset uses the table trim', Math.abs((await page.evaluate(`${sv0}.level.db`)) - LD.LOUD_TRIM_DB[iRiser]) < 0.01, String(LD.LOUD_TRIM_DB[iRiser]));
@@ -195,6 +195,29 @@ try {
   check('tabs: ArrowRight selects the next tab', (await page.innerText('#tabs button[aria-selected=true]')) !== 'Sound');
   check('tabs: unselected tabs are out of the Tab order', (await page.locator('#tabs button[tabindex="0"]').count()) === 1);
   await page.click('#tabs button:text-is("Sound")');
+  // v12: favourites, preset list keys, help, undo shortcut, legacy storage keys, header does not overlap
+  {
+    const li = page.locator('#plist li[data-i]').nth(2);
+    await li.hover(); await li.locator('.fav').click();
+    await page.selectOption('#presets select', '*fav');
+    check('favorites: the starred preset is listed alone', (await page.locator('#plist li[data-i]').count()) === 1);
+    check('favorites: remembered in the browser', (await page.evaluate("JSON.parse(localStorage.getItem('saviorsynth_web_favs')).length")) === 1);
+    await page.locator('#plist li[data-i] .fav').click();
+    check('favorites: empty state after removing it', await page.locator('#plist li.empty').isVisible());
+    await page.selectOption('#presets select', 'All');
+    await page.locator('#plist li[data-i="0"]').click(); await page.locator('#plist').focus(); await page.keyboard.press('ArrowDown');
+    check('preset list: arrow down loads the next preset', (await page.locator('#plist li.sel').getAttribute('data-i')) === '1');
+    await page.locator('#helpBtn').focus(); await page.keyboard.press('Shift+Slash');
+    check('help: ? opens the shortcut list', await page.locator('#help').isVisible());
+    await page.keyboard.press('Escape'); check('help: Esc closes it', !(await page.locator('#help').isVisible()));
+    await page.keyboard.press('Control+KeyK'); await page.waitForTimeout(100);
+    check('Ctrl+K focuses the preset search', await page.evaluate("document.activeElement.id === 'psearch'"));
+    await page.locator('#helpBtn').focus();
+    const boxes = await page.evaluate(`[...document.querySelectorAll('#top .brand, #top .grp.nav, canvas.scope, #helpBtn, #top .panic, .hsec')].filter((e) => e.offsetParent).map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })`);
+    const hit = boxes.some((a, i) => boxes.some((b, j) => j > i && a[0] < b[2] - 1 && b[0] < a[2] - 1 && a[1] < b[3] - 1 && b[1] < a[3] - 1));
+    check('header: no two groups overlap', !hit);
+  }
+
   // phone layout: preset drawer, no sideways page scroll, finger-sized keyboard
   await page.setViewportSize({ width: 390, height: 800 }); await page.waitForTimeout(400);
   check('phone: drawer button is visible', await page.locator('#drawerBtn').isVisible());

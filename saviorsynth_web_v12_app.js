@@ -1,15 +1,15 @@
-// saviorsynth_web_v11_app.js - UI + audio glue for saviorsynth web v11 (main thread).
+// saviorsynth_web_v12_app.js - UI + audio glue for saviorsynth web v12 (main thread).
 import {
   PARAMS, PARAM_COUNT, P, indexOf, APP_ID, VERSION, APP_VERSION, clampParam, toNorm, fromNorm, formatParam, defaultPatch,
   isGlobal, isSound, isSession, isPerf, carriesPerf, isDiscrete,
-} from './saviorsynth_web_v11_params.js';
-import { PRESETS } from './saviorsynth_web_v11_presets.js';
-import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v11_wavetable.js';
-import { chordName } from './saviorsynth_web_v11_perform.js';
-import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v11_drums.js';
-import { createInput } from './saviorsynth_web_v11_input.js';
-import { LOUD_TARGET, LOUD_TRIM_DB } from './saviorsynth_web_v11_loudnessdata.js';
-import { trimDbFor } from './saviorsynth_web_v11_loudness.js';
+} from './saviorsynth_web_v12_params.js';
+import { PRESETS } from './saviorsynth_web_v12_presets.js';
+import { WaveBank, userTableFromFrames, previewTable, N_FRAMES, TABLE_SIZE } from './saviorsynth_web_v12_wavetable.js';
+import { chordName } from './saviorsynth_web_v12_perform.js';
+import { PATTERNS, TRACK_NAMES, patternMasks } from './saviorsynth_web_v12_drums.js';
+import { createInput } from './saviorsynth_web_v12_input.js';
+import { LOUD_TARGET, LOUD_TRIM_DB } from './saviorsynth_web_v12_loudnessdata.js';
+import { trimDbFor } from './saviorsynth_web_v12_loudness.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
@@ -27,7 +27,7 @@ const store = { // localStorage that never throws (private mode, blocked storage
   set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } },
 };
 const STORE = 'saviorsynth_web'; // stable key prefix: presets/mappings must survive version bumps (legacy versioned keys are still read)
-const LEGACY = ['saviorsynth_web_v1', 'saviorsynth_web_v11'];
+const LEGACY = [1, 2].map((n) => `${STORE}_v${n}`); // v1/v2 keys carried the version; built this way so tools/bump_version.sh cannot rewrite them
 const getCompat = (name) => { let v = store.get(`${STORE}_${name}`); for (let i = 0; v === null && i < LEGACY.length; i++) v = store.get(`${LEGACY[i]}_${name}`); return v; };
 // IndexedDB for imported wavetables (2.6 MB each); every call degrades to a no-op when storage is unavailable
 const idb = {
@@ -69,11 +69,11 @@ const rnd = { target: 'ab', amount: 0.35 };
 try { const r = JSON.parse(getCompat('rand') || '{}'); if (['a', 'b', 'ab'].includes(r.target)) rnd.target = r.target; if (Number.isFinite(r.amount)) rnd.amount = Math.min(1, Math.max(0.05, r.amount)); } catch { /* ignore a corrupt value */ }
 const saveRnd = () => store.set(`${STORE}_rand`, JSON.stringify(rnd));
 let customName = 'Custom'; // LCD name while the sound is not a stored preset (Random / Mutate)
-// loudness matching (web addition): every preset is trimmed to the same perceived level (see saviorsynth_web_v11_loudness.js)
+// loudness matching (web addition): every preset is trimmed to the same perceived level (see saviorsynth_web_v12_loudness.js)
 const level = { on: getCompat('autolevel') !== '0', db: 0, id: 0, timer: 0, measured: 0 }; // measured counts finished live measurements (tests)
 let layerVals = defaultPatch(), layerName = 'Init (default)', layerLbl = null; // layer B's patch (only its sound parameters are used)
 let previewBank = null;
-let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v11_input.js), created before boot
+let input = null; // MIDI + computer-keyboard input (saviorsynth_web_v12_input.js), created before boot
 
 function post(msg, transfer) { if (node) node.port.postMessage(msg, transfer || []); }
 
@@ -302,12 +302,12 @@ function lfoPanel(n) { const c = canvas(46); vizList.push(() => drawLfo(c, n)); 
 function buildTabs() {
   const tabs = {};
   tabs.Sound = [
-    panel('Voice', row(select('MODE'), knob('VOICES'), knob('GLIDE'), knob('BEND'))),
     oscPanel('A'), oscPanel('B'),
     panel('Sub / Noise / Texture', row(toggle('SUB_ON', 'Sub'), select('SUB_SHAPE', 'Shape'), knob('SUB_OCT'), knob('SUB_LEVEL')),
       row(toggle('NOISE_ON', 'Noise'), select('NOISE_TYPE', 'Type'), knob('NOISE_LEVEL')),
       row(toggle('TEX_ON', 'Texture'), select('TEX_TYPE', 'Type'), knob('TEX_LEVEL'), knob('TEX_COLOR'), knob('TEX_DENS'))),
     panel('Filter', row(toggle('F_ON', 'On'), select('F_TYPE', 'Type'), toggle('F_RA', 'A'), toggle('F_RB', 'B'), toggle('F_RS', 'Sub'), toggle('F_RN', 'Noise')), row(knobs(['F_CUT', 'F_RES', 'F_DRIVE', 'F_KEY', 'F_ENV', 'F_MIX']))),
+    panel('Voice', row(select('MODE'), knob('VOICES'), knob('GLIDE'), knob('BEND'))),
   ];
   tabs.Mod = [envPanel(1), envPanel(2), envPanel(3), lfoPanel(1), lfoPanel(2), lfoPanel(3), lfoPanel(4),
     panel('Mod matrix', ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => el('div', { class: 'mm' }, el('b', { text: n }), select(`M${n}_SRC`, null), select(`M${n}_DST`, null), ...hslider(`M${n}_AMT`))))];
@@ -417,35 +417,59 @@ function toolsPanel() {
 // ------------------------------------------------------------------ presets
 let shown = [];
 function allPresets() { return PRESETS.concat(userPresets); }
+const FAV = '*fav';
+const favs = new Set();
+try { for (const k of JSON.parse(getCompat('favs') || '[]')) if (typeof k === 'string') favs.add(k); } catch { /* ignore a corrupt value */ }
+const favKey = (p) => `${p.c}/${p.n}`; // by name, not index: factory lists may grow
 function buildPresetBrowser() {
   const root = $('#presets');
   const cats = ['All', ...new Set(allPresets().map((p) => p.c))];
-  const catSel = el('select', { 'aria-label': 'Category' }, cats.map((c) => el('option', { value: c, text: c })));
-  const search = el('input', { type: 'search', placeholder: 'Search presets', 'aria-label': 'Search presets' });
-  const list = el('ul', { id: 'plist', role: 'listbox', 'aria-label': 'Presets' });
-  root.append(el('div', { class: 'bar' }, catSel), el('div', { class: 'bar' }, search), list);
+  const catSel = el('select', { 'aria-label': 'Category' }, el('option', { value: FAV, text: '\u2605 Favorites' }), cats.map((c) => el('option', { value: c, text: c })));
+  catSel.value = 'All';
+  const search = el('input', { type: 'search', id: 'psearch', placeholder: 'Search presets  (Ctrl+K)', 'aria-label': 'Search presets' });
+  const list = el('ul', { id: 'plist', role: 'listbox', tabindex: 0, 'aria-label': 'Presets. Up and down arrows choose, Shift+Enter marks a favorite.' });
+  const count = el('div', { class: 'count', 'aria-live': 'polite' });
+  root.append(el('div', { class: 'bar' }, catSel), el('div', { class: 'bar' }, search), list, count);
   const render = () => {
     const q = search.value.trim().toLowerCase(), c = catSel.value, all = allPresets();
     shown = []; list.textContent = '';
     const frag = document.createDocumentFragment();
+    let lastCat = null;
     all.forEach((p, idx) => {
-      if ((c !== 'All' && p.c !== c) || (q && !(p.n.toLowerCase().includes(q) || p.c.toLowerCase().includes(q)))) return;
+      if (c === FAV ? !favs.has(favKey(p)) : c !== 'All' && p.c !== c) return;
+      if (q && !(p.n.toLowerCase().includes(q) || p.c.toLowerCase().includes(q))) return;
       shown.push(idx);
-      const li = el('li', { role: 'option', 'data-i': idx, class: idx === curPreset ? 'sel' : '' }, el('span', { text: p.n }), el('small', { text: p.c }));
-      frag.append(li);
+      if (p.c !== lastCat) { lastCat = p.c; frag.append(el('li', { class: 'hdr', role: 'presentation', text: p.c })); }
+      const on = favs.has(favKey(p));
+      frag.append(el('li', { role: 'option', 'data-i': idx, class: idx === curPreset ? 'sel' : '', 'aria-selected': String(idx === curPreset) }, el('span', { text: p.n }),
+        el('button', { type: 'button', class: 'fav', tabindex: -1, 'aria-pressed': String(on), 'aria-label': `Favorite ${p.n}`, text: on ? '\u2605' : '\u2606' })));
     });
+    if (!shown.length) frag.append(el('li', { class: 'empty', role: 'presentation', text: c === FAV && !q ? 'No favorites yet. Click the star next to a preset.' : 'No presets match.' }));
     list.append(frag);
+    count.textContent = `${shown.length} preset${shown.length === 1 ? '' : 's'}`;
   };
-  list.addEventListener('click', (e) => { const li = e.target.closest('li'); if (li) loadPreset(+li.dataset.i); });
+  const toggleFav = (idx) => {
+    const p = allPresets()[idx]; if (!p) return;
+    const k = favKey(p); if (!favs.delete(k)) favs.add(k);
+    store.set(`${STORE}_favs`, JSON.stringify([...favs]));
+    const top = list.scrollTop; render(); list.scrollTop = top;
+  };
+  list.addEventListener('click', (e) => { const li = e.target.closest('li[data-i]'); if (!li) return; if (e.target.closest('.fav')) toggleFav(+li.dataset.i); else loadPreset(+li.dataset.i); });
+  list.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); toggleFav(curPreset); return; }
+    const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!d || !shown.length) return;
+    e.preventDefault(); const k = shown.indexOf(curPreset);
+    loadPreset(shown[k < 0 ? 0 : clamp(k + d, 0, shown.length - 1)]);
+  });
   search.addEventListener('input', render); catSel.addEventListener('change', render);
-  presetUI = { render, list, catSel };
+  presetUI = { render, list, catSel, search };
   render();
 }
 let presetUI = null;
 function markPreset() {
   if (!presetUI) return;
-  presetUI.list.querySelectorAll('li.sel').forEach((l) => l.classList.remove('sel'));
-  const li = presetUI.list.querySelector(`li[data-i="${curPreset}"]`); if (li) { li.classList.add('sel'); li.scrollIntoView({ block: 'nearest' }); }
+  presetUI.list.querySelectorAll('li.sel').forEach((l) => { l.classList.remove('sel'); l.setAttribute('aria-selected', 'false'); });
+  const li = presetUI.list.querySelector(`li[data-i="${curPreset}"]`); if (li) { li.classList.add('sel'); li.setAttribute('aria-selected', 'true'); li.scrollIntoView({ block: 'nearest' }); }
   const p = allPresets()[curPreset]; $('#pname').textContent = p ? p.n : customName; updateLevelUI();
 }
 /** Merge semantics of the desktop app: session settings survive; global settings survive except for Beats/User; the stage survives for plain instrument presets. */
@@ -642,6 +666,7 @@ function buildHeader() {
       if (tap.length >= 2) { const bpm = 60000 / ((tap[tap.length - 1] - tap[0]) / (tap.length - 1)); if (status.bpmLock) toast('Tempo is locked while a loop exists', true); else set(P.BPM, bpm); }
     } }),
     ),
+    el('button', { type: 'button', id: 'helpBtn', text: '?', title: 'Keyboard and mouse shortcuts', 'aria-label': 'Help', onclick: toggleHelp }),
     el('button', { type: 'button', class: 'panic', text: 'Panic', onclick: () => { post({ type: 'alloff' }); post({ type: 'bend', v: 0 }); } }),
     scope, el('div', { class: 'meter' }, el('i', {}, mL), el('i', {}, mR)),
   );
@@ -666,6 +691,31 @@ function buildHeader() {
   };
 }
 let uiTick = () => {};
+
+// ------------------------------------------------------------------ help + shortcuts
+const SHORTCUTS = [['A S D F ... row', 'Play notes (layout on the Input tab)'], ['Z / X', 'Octave down / up (piano layout)'], ['Space (hold)', 'Sustain pedal'], ['Esc', 'All notes off'],
+  ['Ctrl/Cmd + K', 'Search presets'], ['Ctrl/Cmd + Z', 'Undo'], ['Ctrl/Cmd + Shift + Z', 'Redo'], ['?', 'This help'],
+  ['Drag a knob', 'Change value (Shift = fine)'], ['Double-click a knob', 'Reset to default'], ['Arrows on a knob or preset list', 'Step the value / preset']];
+let helpDlg = null;
+function toggleHelp() {
+  if (!helpDlg) {
+    helpDlg = el('dialog', { id: 'help', 'aria-label': 'Keyboard and mouse shortcuts' }, el('h2', { text: 'Shortcuts' }),
+      el('dl', {}, SHORTCUTS.map(([k, v]) => [el('dt', {}, el('kbd', { text: k })), el('dd', { text: v })])),
+      el('button', { type: 'button', text: 'Close', onclick: () => helpDlg.close() }));
+    helpDlg.addEventListener('click', (e) => { if (e.target === helpDlg) helpDlg.close(); }); // click on the backdrop
+    document.body.append(helpDlg);
+  }
+  if (helpDlg.open) helpDlg.close(); else if (helpDlg.showModal) helpDlg.showModal(); else helpDlg.setAttribute('open', '');
+}
+/** App shortcuts. Runs on `document`, i.e. before the note keyboard (which listens on `window` and ignores Ctrl/Cmd). */
+function onShortcut(e) {
+  if (e.altKey) return;
+  const typing = e.target.matches?.('input[type=text], input[type=search], input[type=number], textarea');
+  if (e.ctrlKey || e.metaKey) {
+    if (e.code === 'KeyK') { e.preventDefault(); if (innerWidth <= 700) { document.body.classList.add('drawer'); $('#drawerBtn').setAttribute('aria-expanded', 'true'); } requestAnimationFrame(() => presetUI?.search.focus()); }
+    else if (e.code === 'KeyZ' && !typing) { e.preventDefault(); stepHistory(e.shiftKey ? 1 : -1); }
+  } else if (e.key === '?' && !typing) { e.preventDefault(); e.stopPropagation(); toggleHelp(); }
+}
 
 // ------------------------------------------------------------------ keyboard
 const down = new Map(); // source key -> note
@@ -795,6 +845,7 @@ function buildApp() {
     if (nx < 0) return; e.preventDefault(); showTab(names[nx], els, btns); btns[names[nx]].focus();
   });
   buildHeader(); buildKeyboard(); buildPresetBrowser();
+  document.addEventListener('keydown', onShortcut);
   window.addEventListener('resize', drawVisualsSoon);
   // phone preset drawer: tap outside or press Esc to close; keep the hidden drawer out of the tab order (see CSS)
   const closeDrawer = () => { document.body.classList.remove('drawer'); $('#drawerBtn')?.setAttribute('aria-expanded', 'false'); };
@@ -812,15 +863,15 @@ async function start() {
     setMsg('Starting audio...');
     ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     await ctx.resume();
-    await ctx.audioWorklet.addModule(`./saviorsynth_web_v11_worklet.js?v=${APP_VERSION}`);
-    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v11', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    await ctx.audioWorklet.addModule(`./saviorsynth_web_v12_worklet.js?v=${APP_VERSION}`);
+    node = new AudioWorkletNode(ctx, 'saviorsynth-web-v12', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     const readyP = new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('engine start timed out')), 30000); node.port.onmessage = (e) => { const m = e.data; if (m.type === 'ready') { clearTimeout(t); res(); } else if (m.type === 'error') { clearTimeout(t); rej(new Error(m.message)); } }; });
     setMsg('Building wavetables...');
     // The bank is built once in a worker (UI and audio threads stay free); if workers are unavailable the worklet and the page build their own.
     let tables = null;
     try {
       tables = await new Promise((res, rej) => {
-        const w = new Worker(`./saviorsynth_web_v11_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
+        const w = new Worker(`./saviorsynth_web_v12_wtworker.js?v=${APP_VERSION}`, { type: 'module' }), t = setTimeout(() => { w.terminate(); rej(new Error('wavetable worker timed out')); }, 30000);
         w.onmessage = (e) => { clearTimeout(t); w.terminate(); if (e.data.type === 'bank') { previewBank = { mips: 1, tables: e.data.preview }; res(e.data.tables); } else rej(new Error(e.data.message)); };
         w.onerror = (e) => { clearTimeout(t); rej(new Error(e.message || 'wavetable worker failed')); };
         w.postMessage({ type: 'gen' });
@@ -838,7 +889,7 @@ async function start() {
     levelMatch(0); // trim for the sound the page starts with
     input.autoStart(); // reconnects MIDI silently when permission was granted before
     idb.all().then((o) => { let n = 0; for (const [k, d] of Object.entries(o || {})) { const slot = +k; if (slot >= 0 && slot < 16 && d instanceof Float32Array && d.length === 32 * 10 * 2048) { userTables[slot] = d; post({ type: 'usertable', slot, data: d.slice() }); n++; } } if (n) { drawVisualsSoon(); toast(`Restored ${n} imported wavetable${n === 1 ? '' : 's'}`); } });
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v11_sw.js`).catch((e) => console.warn('service worker not registered', e));
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register(`./saviorsynth_web_v12_sw.js`).catch((e) => console.warn('service worker not registered', e));
     ready = true;
     $('#start').hidden = true; $('#app').hidden = false;
     document.querySelectorAll('[data-ver]').forEach((e) => { e.textContent = `web ${VERSION}`; });

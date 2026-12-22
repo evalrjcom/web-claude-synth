@@ -1,14 +1,14 @@
-// saviorsynth_web_v11_engine.js -- real-time synthesis engine (port of engine.rs).
+// saviorsynth_web_v12_engine.js -- real-time synthesis engine (port of engine.rs).
 // 16-voice polyphony, two wavetable oscillators with unison + warp + FM/feedback, sub + noise + texture, SVF / ladder
 // filters, 3 envelopes, 4 LFOs, 8-slot mod matrix, chord / arp stage, FX chain, drum machine and looper.
 // Pure JS with no DOM / Web Audio dependency: runs inside the AudioWorklet and in Node (headless self-test).
-import { P, PARAMS, PARAM_COUNT, OSC, ENV, LFO, MODS, MD, SYNC_BEATS, clampParam, isDiscrete, defaultPatch } from './saviorsynth_web_v11_params.js';
-import { WaveBank, N_FRAMES, N_TABLES, N_USER, N_MIPS, TABLE_SIZE } from './saviorsynth_web_v11_wavetable.js';
-import { flush, tanhFast, xorshift, polyblep, noteToHz, Svf, SvfCoef, Dec2, F_LOW, F_HIGH, F_BAND, F_NOTCH } from './saviorsynth_web_v11_dsp.js';
-import { Fx } from './saviorsynth_web_v11_fx.js';
-import { Drums } from './saviorsynth_web_v11_drums.js';
-import { Looper, LState } from './saviorsynth_web_v11_looper.js';
-import { Performer } from './saviorsynth_web_v11_perform.js';
+import { P, PARAMS, PARAM_COUNT, OSC, ENV, LFO, MODS, MD, SYNC_BEATS, clampParam, isDiscrete, defaultPatch } from './saviorsynth_web_v12_params.js';
+import { WaveBank, N_FRAMES, N_TABLES, N_USER, N_MIPS, TABLE_SIZE } from './saviorsynth_web_v12_wavetable.js';
+import { flush, tanhFast, xorshift, polyblep, noteToHz, Svf, SvfCoef, Dec2, F_LOW, F_HIGH, F_BAND, F_NOTCH } from './saviorsynth_web_v12_dsp.js';
+import { Fx } from './saviorsynth_web_v12_fx.js';
+import { Drums } from './saviorsynth_web_v12_drums.js';
+import { Looper, LState } from './saviorsynth_web_v12_looper.js';
+import { Performer } from './saviorsynth_web_v12_perform.js';
 
 export const BLOCK = 16;
 export const MAX_VOICES = 16;

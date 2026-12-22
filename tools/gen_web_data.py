@@ -2,7 +2,7 @@
 """Generates saviorsynth_web_vN_paramdata.js and saviorsynth_web_vN_presets.js from the JSON dump of the
 desktop (Rust) source: params table + all factory presets. Run the dumper first (see tools/README.md).
 
-usage: gen_web_data.py data.json <version-tag e.g. v11> <out-dir>
+usage: gen_web_data.py data.json <version-tag e.g. v12> <out-dir>
 """
 import json, sys, os
 

@@ -1,4 +1,4 @@
-/* saviorsynth_web_v11.css - styles for saviorsynth web v11
+/* saviorsynth_web_v12.css - styles for saviorsynth web v12
    Look: an analog "faceplate" - graphite metal, amber phosphor for layer A, cyan for layer B, engraved panels, LCD readouts.
    System font stacks only (no web fonts: the app must work offline and send nothing anywhere). */
 :root{
@@ -196,3 +196,45 @@ button.panic:hover{border-color:var(--bad);background:#3a1a16}
 @media (max-width:700px){#presets{visibility:hidden;transition:transform .25s cubic-bezier(.2,.8,.2,1),visibility 0s .25s}body.drawer #presets{visibility:visible;transition:transform .25s cubic-bezier(.2,.8,.2,1),visibility 0s}}
 
 #randTarget{min-width:0;padding:4px 6px;font:11px var(--disp);letter-spacing:.06em;text-transform:uppercase;color:var(--acc2);border-color:#27474f}
+
+/* ---- v12: header toolbar, panel grid, preset browser, help ---- */
+.lcd small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(100% - 78px)}
+#helpBtn{width:30px;border-radius:50%;padding:0;font-weight:700;color:var(--dim)}
+.wheel span{bottom:-16px;color:var(--dim)}
+#kb{padding-bottom:calc(22px + env(safe-area-inset-bottom))}
+@media (min-width:701px){
+  #top{row-gap:8px}
+  #top .brand{margin-right:4px}
+  #top .grp.nav{order:1}#top .lcd{min-width:260px;max-width:260px}
+  canvas.scope{order:2;margin-left:auto}#top .meter{order:3}#helpBtn{order:4}#top .panic{order:5}
+  /* second row: one toolbar for the sound actions, morph and performance controls */
+  .hsec{order:6;flex:1 0 100%;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding-top:8px;border-top:1px solid #000;box-shadow:0 1px 0 #ffffff0a inset}
+  .hsec>.grp.knobs{margin-left:auto;gap:14px}
+  .hsec .knob,#top .hsec .knob{width:auto;display:grid;grid-template-columns:34px 52px;grid-template-rows:auto auto;column-gap:6px;align-items:center;padding:0}
+  .hsec .knob svg{grid-row:1/3;width:34px;height:34px}.hsec .knob .lbl{align-self:end;text-align:left}.hsec .knob .val{align-self:start}
+  .tab.show>.panel{flex:1 1 auto;min-width:0}
+  #panel_Mod.show{display:grid;grid-template-columns:repeat(12,minmax(0,1fr))}
+  #panel_Mod>.panel{grid-column:span 6}
+}
+@media (min-width:1200px){
+  #panel_Mod>.panel:nth-child(-n+3){grid-column:span 4}
+  #panel_Mod>.panel:nth-child(n+4){grid-column:span 3}
+}
+@media (min-width:701px){#panel_Mod>.panel:last-child{grid-column:1/-1}}
+#plist li.hdr{position:sticky;top:-2px;z-index:1;cursor:default;background:#191816;border-radius:0;border-bottom:1px solid var(--edge);padding:9px 10px 4px;font:600 10px var(--disp);letter-spacing:.18em;text-transform:uppercase;color:var(--acc-d)}
+#plist li.hdr:hover{background:#191816}
+#plist li.empty{color:var(--dim);cursor:default;display:block;padding:16px 10px;text-align:center}
+#plist li.empty:hover{background:none}
+#plist li[data-i]{padding-top:3px;padding-bottom:3px;scroll-margin-top:28px}
+#plist li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#plist .fav{flex:none;background:none;border:0;box-shadow:none;min-height:24px;width:26px;padding:0;color:var(--dim);opacity:0;font-size:14px}
+#plist li:hover .fav,#plist li.sel .fav,#plist .fav[aria-pressed=true]{opacity:1}
+#plist .fav[aria-pressed=true]{background:none;color:var(--acc);box-shadow:none}
+@media (hover:none){#plist .fav{opacity:1;min-height:34px;width:36px}}
+.count{font:10px var(--mono);color:var(--dim);padding:5px 12px 6px;border-top:1px solid #000}
+#help{background:linear-gradient(#242220,#181715);color:var(--txt);border:1px solid var(--edge);border-radius:14px;padding:20px 22px;width:min(440px,92vw);box-shadow:0 30px 80px #000c}
+#help::backdrop{background:#000a}
+#help h2{margin:0 0 12px;font:600 14px var(--disp);letter-spacing:.18em;text-transform:uppercase;color:var(--acc)}
+#help dl{display:grid;grid-template-columns:auto 1fr;gap:7px 14px;margin:0 0 16px}#help dt,#help dd{margin:0}
+kbd{font:11px var(--mono);background:var(--glass);border:1px solid var(--edge);border-bottom-width:2px;border-radius:5px;padding:1px 6px;white-space:nowrap}
+@media (min-width:701px){#panel_Mod .panel .row{column-gap:6px}#panel_Mod .knob{width:56px}}

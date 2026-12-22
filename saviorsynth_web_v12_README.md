@@ -1,4 +1,4 @@
-# saviorsynth web v11 - guide
+# saviorsynth web v12 - guide
 
 A browser port of the saviorsynth wavetable synthesizer (desktop v25: 231 parameters, 372 factory presets).
 Everything runs client-side in an AudioWorklet; there is no server, no tracking and nothing is uploaded.
@@ -18,6 +18,12 @@ Everything runs client-side in an AudioWorklet; there is no server, no tracking 
 ## Level matching (all presets play at the same volume)
 Presets used to differ by up to ~39 LU (from about -41 to -3 LUFS). Now every sound is trimmed to the same **perceived loudness** (ITU-R BS.1770 K-weighted 400 ms momentary loudness of a held C3, velocity 100). Factory presets use a table generated offline (`tools/make_loudness.mjs`, checked by `tools/loudness_check.mjs`); random, mutated, imported, user and **layered** sounds are measured live in the background (about 2 s, on a private engine inside the audio worklet, never delaying the notes). The trim ranges -18 to +12 dB, is limited so the peak stays under -0.7 dBFS, and is smoothed so there are no clicks. It sits after your **Master** knob, so Master still works as before. The LCD shows the trim (for example `BASS · +3.2 dB`); **Tools -> Auto-level presets** switches it off (0 dB trim = the old, uneven levels). Presets that start very slowly (long swells / risers) or are extremely quiet may stay a little under target because of the +12 dB limit.
 
+## Interface (v12)
+
+* **Header:** preset display, scope and meters on the top row; a toolbar below with Random / Mutate / Init / Undo / Redo, A-B morph, Master, BPM and Tap. Phones keep the compact layout.
+* **Preset browser:** category headings, favorites (star a preset, then choose *Favorites* in the category menu; remembered in this browser by category and name), preset count, Up/Down to step through presets, Shift+Enter to star the current one.
+* **Shortcuts:** press **?** for the list. Ctrl/Cmd+K searches presets, Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z redoes.
+
 ## Gain limiting (v11)
 
 * A look-ahead peak limiter sits on the master output (ceiling 0.95, 1 ms look-ahead, instant attack, 150 ms release), so no patch, chord or layer stack can clip. Random, Mutate and layered sounds are covered too.
@@ -36,7 +42,7 @@ The **Layer** tab works like the desktop's Layer B: switch *Layer B* on and ever
 
 **Split routing:** on the Play tab, with *Lead split* and Layer B on, the **Lower zone plays** and **Lead zone plays** menus send each side of the keyboard to *A only*, *B only* or *Both (crossfade)* - e.g. a bass on the left hand (A) and a lead on the right (B). The choice is remembered in this browser (it is a web-only setting, not stored in presets). Saving a preset (file or browser) with Layer B on stores layer B in a `[layer]` section, and loading it restores the whole stack.
 
-## Not ported in web v11
+## Not ported in web v12
 The desktop harmonic editor / lab windows.
 
 ## Accuracy
@@ -53,6 +59,7 @@ Wavetable data is bit-identical to the Rust implementation. The synth engine is 
 Settings -> Pages -> Source: *GitHub Actions* (the included workflow deploys the repo root), or *Deploy from a branch* -> `main` / root. GitHub Pages cannot send COOP/COEP headers, which is why the engine does not use SharedArrayBuffer.
 
 ## Changelog
+- **v12 (1.9.0)**: two-row header without overlaps, panel grid, preset favorites / headings / keyboard navigation, shortcut help, wheel labels moved clear of the handles; **fix:** presets and MIDI mappings saved by v2 load again (the version bump had been rewriting the old storage key).
 - **v11 (1.8.1)**: output look-ahead limiter; instant duck on Random/Mutate/Layer B/non-factory presets before the level is measured; asymmetric trim ramp; limiter test in CI; fuzz peak bound tightened to 1.0.
 * **v10 (1.8.0)** - **layers are equal partners**: layer B gets its own effects chain and outlives a layer A whose envelope has ended (ghost voices), so swapping A and B no longer changes the sound; **Swap A <-> B** button and an *Own effects per layer* switch (off = desktop behaviour); swap-symmetry test in `tools/layer_test.mjs`; the Rust-reference fidelity check renders in desktop mode.
 * **v9 (1.7.0)** - **consistent volume**: every preset (and every random / mutated / user / layered sound) is level-matched to the same perceived loudness; factory table from `tools/make_loudness.mjs`, live measurement in the worklet, Auto-level switch and a trim readout; **Random** (new sound) and **Mutate** (variation of the current sound) with an A / B / A + B target when layered; new tools `make_loudness.mjs` / `loudness_check.mjs` (part of `npm test` and CI).
@@ -60,7 +67,7 @@ Settings -> Pages -> Source: *GitHub Actions* (the included workflow deploys the
 * **v7 (1.6.0)** - redesigned interface: an analog-faceplate look (graphite panels, amber phosphor for layer A and cyan for layer B, engraved section headers, LCD preset display with category and voice counts, glowing knobs with caps, phosphor scope and waveform views); the Layer tab lights up while Layer B is on and the crossfade slider is an A-to-B gradient; real mobile layout (preset drawer behind a menu button, scrolling control strip, 2-octave finger-sized keyboard on phones, larger touch targets, swipe-scrolling tabs); staggered panel entrance animation (disabled for reduced-motion); keyboard shortcuts and all controls unchanged.
 * **v6 (1.5.0)** - **split routing**: the keyboard split can now send the lower zone and the lead zone each to layer A, layer B or the crossfade (Play tab); 6 new engine checks in `tools/layer_test.mjs` and a browser test.
 * **v5 (1.4.0)** - **Layer** tab: dual / twin instruments exactly like the desktop's Layer B (own patch per layer, equal-power or velocity crossfade, Category/Preset menus, Copy main -> B, Init B); layered presets save/load a `[layer]` section (file and browser presets; hostile layer data is clamped/ignored); new engine test `tools/layer_test.mjs` (11 checks) and 4 layered cases in the golden fidelity gate, plus layer cases in the end-to-end tests.
-* **v4 (1.3.0)** - new **Input** tab and `saviorsynth_web_v11_input.js`: Web MIDI with hot-plug, per-device on/off, channel filter, velocity curves, channel pressure -> mod wheel, CC121 reset, notes released when a device is unplugged, silent reconnect when permission was granted before, and MIDI learn for any control (knobs, selectors, switches) with a visible/removable mapping list and a common CC map; computer keyboard gets a second (two-row) layout, selectable velocity, `-`/`=` octave, hold-Space sustain pedal and Esc panic. Covered by the end-to-end tests with a simulated MIDI device.
+* **v4 (1.3.0)** - new **Input** tab and `saviorsynth_web_v12_input.js`: Web MIDI with hot-plug, per-device on/off, channel filter, velocity curves, channel pressure -> mod wheel, CC121 reset, notes released when a device is unplugged, silent reconnect when permission was granted before, and MIDI learn for any control (knobs, selectors, switches) with a visible/removable mapping list and a common CC map; computer keyboard gets a second (two-row) layout, selectable velocity, `-`/`=` octave, hold-Space sustain pedal and Esc panic. Covered by the end-to-end tests with a simulated MIDI device.
 * **v3 (1.2.0)** - the wavetable bank is built once in a Web Worker and handed to the audio thread zero-copy (the UI and audio threads no longer stall at start-up, and the page no longer builds it twice); a service worker makes the app start offline; imported wavetables persist in IndexedDB; the audio thread stops sending status while the tab is hidden; user presets and MIDI mappings now use version-independent storage keys (old keys are still read); new CI (`.github/workflows/ci.yml`): engine self-test, `tools/fidelity_check.mjs` (fails if the sound drifts from the Rust reference renders in `tools/golden/`), and Playwright end-to-end tests (`tests/e2e.mjs`, run all with `npm test`).
 * **v2 (1.1.0)** - audit fixes: preset files with keys such as `constructor` no longer crash the loader (own-property lookups); stored MIDI mappings are validated; octave shift no longer leaves notes stuck; user-wavetable messages are length-checked in the worklet and imports capped at 2 minutes; the Sustain button works from the keyboard; recording state resets if the engine errors.
 * **v1 (1.0.0)** - first release.
